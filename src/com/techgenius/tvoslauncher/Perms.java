@@ -151,7 +151,11 @@ final class Perms {
             try {
                 PackageManager pm = c.getPackageManager();
                 Intent homeIntent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
-                java.util.List<android.content.pm.ResolveInfo> list = pm.queryIntentActivities(homeIntent, PackageManager.MATCH_DEFAULT_ONLY);
+                int queryFlags = PackageManager.MATCH_DEFAULT_ONLY;
+                if (XiaomiHomeRecovery.isXiaomiDevice()) {
+                    queryFlags |= PackageManager.MATCH_DISABLED_COMPONENTS;
+                }
+                java.util.List<android.content.pm.ResolveInfo> list = pm.queryIntentActivities(homeIntent, queryFlags);
                 if (list != null) {
                     for (android.content.pm.ResolveInfo ri : list) {
                         if (ri != null && ri.activityInfo != null && ri.activityInfo.packageName != null) {

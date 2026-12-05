@@ -460,6 +460,12 @@ public class PowerService extends AccessibilityService {
         LocalAdb.onAccessibilityServiceConnected();
         serviceConnectedElapsedMs = SystemClock.elapsedRealtime();
 
+        // Xiaomi firmware can remove the enabled Accessibility binding at boot. Repair it once
+        // on the first service bind for this BOOT_COUNT, then bring the launcher to the foreground.
+        if (XiaomiHomeRecovery.isFirstAccessibilityBindAfterBoot(this)) {
+            XiaomiHomeRecovery.recoverAndLaunch(this);
+        }
+
         // If "Launch Automatically on System Boot" is enabled and the system just booted,
         // AccessibilityService connects much earlier than BOOT_COMPLETED on many TVs: launch Home immediately!
         if (SystemClock.elapsedRealtime() < 150_000L) {
@@ -1299,6 +1305,12 @@ public class PowerService extends AccessibilityService {
         // advertise SOURCE_GAMEPAD in their HID descriptor. Games/emulators also disable key filtering via foregroundIsGame.
         if (code >= KeyEvent.KEYCODE_BUTTON_A && code <= KeyEvent.KEYCODE_BUTTON_MODE) {
             return false;
+        }
+        if (code == KeyEvent.KEYCODE_HOME && XiaomiHomeRecovery.shouldCaptureHomeKey(this)) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                XiaomiHomeRecovery.launchMainActivity(this);
+            }
+            return true;
         }
         if (event.getAction() == KeyEvent.ACTION_DOWN
                 && event.getRepeatCount() == 0

@@ -9,6 +9,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import com.techgenius.tvoslauncher.MainActivity;
+import com.techgenius.tvoslauncher.XiaomiHomeRecovery;
 
 /**
  * Starts the launcher (or presentation mode) as early as possible when the TV boots up.
@@ -126,6 +127,9 @@ public class BootReceiver extends BroadcastReceiver {
 
         if (!isBootEvent && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(a)) {
             return;
+        }
+        if (Intent.ACTION_BOOT_COMPLETED.equals(a) && XiaomiHomeRecovery.isXiaomiDevice()) {
+            XiaomiHomeRecovery.recoverAndLaunch(context);
         }
         if (isBootEvent) {
             try {
