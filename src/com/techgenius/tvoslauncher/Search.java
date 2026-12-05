@@ -579,6 +579,12 @@ final class Search {
         {"tv.twitch.android.viewer", "Twitch", "twitch://search?query="},
         {"com.stremio.one", "Stremio", "stremio:///search?search="},
         {"com.stremio.tv", "Stremio", "stremio:///search?search="},
+        {"net.fptplay.ottbox", "FPT Play", ""},
+        {"com.fplay.activity", "FPT Play", ""},
+        {"vieon.phim.tv", "VieON", ""},
+        {"vn.vtv.vtvgo", "VTVgo", ""},
+        {"com.viettel.tv360.tv", "TV360", ""},
+        {"com.viettel.tv360", "TV360", ""},
         {"com.android.vending", "Google Play", "market://search?q="}
     };
 
