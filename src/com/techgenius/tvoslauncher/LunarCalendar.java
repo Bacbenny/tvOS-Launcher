@@ -3,6 +3,7 @@ package com.techgenius.tvoslauncher;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
+import java.util.TimeZone;
 
 /**
  * Pure-Java Vietnamese Lunar Calendar converter (UTC+7 astronomical algorithm by Ho Ngoc Duc).
@@ -108,7 +109,7 @@ final class LunarCalendar {
     private LunarCalendar() {}
 
     static LunarDate today() {
-        Calendar cal = Calendar.getInstance();
+        Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
         return solarToLunar(
                 cal.get(Calendar.DAY_OF_MONTH),
                 cal.get(Calendar.MONTH) + 1,

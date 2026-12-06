@@ -397,7 +397,9 @@ public final class HomeDashboard {
         if (WIDGET_TOP_MEDIA.equals(id)) return isWidgetTopMediaEnabled(c);
         if (WIDGET_CINEMAS.equals(id)) return isWidgetCinemasEnabled(c);
         if (WIDGET_NOTES.equals(id)) return isWidgetNotesEnabled(c);
-        if (WIDGET_CALENDAR.equals(id)) return isWidgetCalendarEnabled(c);
+        if (WIDGET_CALENDAR.equals(id)) {
+            return I18n.LANG_VI.equals(I18n.getLang(c)) && isWidgetCalendarEnabled(c);
+        }
         if (WIDGET_CLEANUP.equals(id)) return isWidgetCleanupEnabled(c);
         return false;
     }
@@ -520,7 +522,7 @@ public final class HomeDashboard {
                 || isWidgetTopMediaEnabled(c)
                 || isWidgetCinemasEnabled(c)
                 || isWidgetNotesEnabled(c)
-                || isWidgetCalendarEnabled(c)
+                || (I18n.LANG_VI.equals(I18n.getLang(c)) && isWidgetCalendarEnabled(c))
                 || isWidgetCleanupEnabled(c));
     }
 
@@ -1650,7 +1652,7 @@ public final class HomeDashboard {
         else if (WIDGET_TOP_MEDIA.equals(id)) card = createTopMediaWidgetCard(host);
         else if (WIDGET_CINEMAS.equals(id)) card = createCinemasWidgetCard(host);
         else if (WIDGET_NOTES.equals(id)) card = NotesCalendarWidgets.createNotesWidgetCard(host);
-        else if (WIDGET_CALENDAR.equals(id)) card = NotesCalendarWidgets.createCalendarWidgetCard(host);
+        else if (WIDGET_CALENDAR.equals(id)) card = VietnameseHolidayCalendar.createWidgetCard(host);
         else if (WIDGET_CLEANUP.equals(id)) card = createCleanupWidgetCard(host);
         return card;
     }
