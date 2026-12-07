@@ -83,6 +83,7 @@ public final class HomeDashboard {
     private static final String KEY_W_NOTES = "widget_notes";
     private static final String KEY_W_CALENDAR = "widget_calendar";
     private static final String KEY_W_CLEANUP = "widget_cleanup";
+    private static final String KEY_W_NETTV = "widget_nettv";
     private static final String KEY_WIDGET_ORDER = "widget_order";
     private static final String KEY_ALL_DEFAULT_V2 = "widgets_all_default_v2";
 
@@ -97,11 +98,12 @@ public final class HomeDashboard {
     public static final String WIDGET_NOTES = "notes";
     public static final String WIDGET_CALENDAR = "calendar";
     public static final String WIDGET_CLEANUP = "cleanup";
+    public static final String WIDGET_NETTV = "nettv";
 
     public static final String[] DEFAULT_WIDGET_IDS = {
         WIDGET_PRAYER, WIDGET_FOOTBALL, WIDGET_RELEASES, WIDGET_WEATHER,
         WIDGET_CRICKET, WIDGET_NEWS, WIDGET_TOP_MEDIA, WIDGET_CINEMAS,
-        WIDGET_NOTES, WIDGET_CALENDAR, WIDGET_CLEANUP
+        WIDGET_NOTES, WIDGET_CALENDAR, WIDGET_CLEANUP, WIDGET_NETTV
     };
 
     private static volatile String sMovingWidgetId = null;
@@ -348,6 +350,14 @@ public final class HomeDashboard {
         prefs(c).edit().putBoolean(KEY_W_CLEANUP, en).apply();
     }
 
+    public static boolean isWidgetNetTvEnabled(Context c) {
+        return prefs(c).getBoolean(KEY_W_NETTV, true);
+    }
+
+    public static void setWidgetNetTvEnabled(Context c, boolean en) {
+        prefs(c).edit().putBoolean(KEY_W_NETTV, en).apply();
+    }
+
     public static List<String> getWidgetOrder(Context c) {
         String raw = prefs(c).getString(KEY_WIDGET_ORDER, "");
         List<String> out = new ArrayList<String>();
@@ -401,6 +411,7 @@ public final class HomeDashboard {
             return I18n.LANG_VI.equals(I18n.getLang(c)) && isWidgetCalendarEnabled(c);
         }
         if (WIDGET_CLEANUP.equals(id)) return isWidgetCleanupEnabled(c);
+        if (WIDGET_NETTV.equals(id)) return isWidgetNetTvEnabled(c);
         return false;
     }
 
@@ -416,6 +427,7 @@ public final class HomeDashboard {
         else if (WIDGET_NOTES.equals(id)) setWidgetNotesEnabled(c, en);
         else if (WIDGET_CALENDAR.equals(id)) setWidgetCalendarEnabled(c, en);
         else if (WIDGET_CLEANUP.equals(id)) setWidgetCleanupEnabled(c, en);
+        else if (WIDGET_NETTV.equals(id)) setWidgetNetTvEnabled(c, en);
     }
 
     public static String getWidgetTitleById(Context c, String id) {
@@ -430,6 +442,7 @@ public final class HomeDashboard {
         if (WIDGET_NOTES.equals(id)) return I18n.resourceString(c, R.string.text_dash_notes);
         if (WIDGET_CALENDAR.equals(id)) return I18n.resourceString(c, R.string.text_dash_calendar);
         if (WIDGET_CLEANUP.equals(id)) return I18n.resourceString(c, R.string.widget_cleanup_title);
+        if (WIDGET_NETTV.equals(id)) return "Truyền hình";
         return id;
     }
 
@@ -445,6 +458,7 @@ public final class HomeDashboard {
         if (WIDGET_NOTES.equals(id)) return "\uD83D\uDCDD  ";
         if (WIDGET_CALENDAR.equals(id)) return "\uD83D\uDCC5  ";
         if (WIDGET_CLEANUP.equals(id)) return "\uD83E\uDDF9  ";
+        if (WIDGET_NETTV.equals(id)) return "📺  ";
         return "";
     }
 
@@ -523,7 +537,8 @@ public final class HomeDashboard {
                 || isWidgetCinemasEnabled(c)
                 || isWidgetNotesEnabled(c)
                 || (I18n.LANG_VI.equals(I18n.getLang(c)) && isWidgetCalendarEnabled(c))
-                || isWidgetCleanupEnabled(c));
+                || isWidgetCleanupEnabled(c)
+                || isWidgetNetTvEnabled(c));
     }
 
     public static boolean isAnyEnabled(Context c) {
@@ -1654,6 +1669,7 @@ public final class HomeDashboard {
         else if (WIDGET_NOTES.equals(id)) card = NotesCalendarWidgets.createNotesWidgetCard(host);
         else if (WIDGET_CALENDAR.equals(id)) card = VietnameseHolidayCalendar.createWidgetCard(host);
         else if (WIDGET_CLEANUP.equals(id)) card = createCleanupWidgetCard(host);
+        else if (WIDGET_NETTV.equals(id)) card = NetTvWidget.createCard(host);
         return card;
     }
 
