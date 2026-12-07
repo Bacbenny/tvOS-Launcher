@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import java.text.SimpleDateFormat;
 import java.util.Arrays;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -243,7 +244,10 @@ public final class I18n {
         return String.format(locale(c), localized, args);
     }
 
-    /** Formats the date line above the scene clock according to the active language. */
+    /**
+     * Formats the date line above the scene clock according to the active language.
+     * Kept for other callers and non-Vietnamese languages.
+     */
     public static String formatSceneDate(Context c, Date date) {
         String lang = getLang(c);
         Locale loc = locale(c);
@@ -278,6 +282,22 @@ public final class I18n {
             default:
                 return new SimpleDateFormat("EEEE d MMMM", Locale.UK).format(date);
         }
+    }
+
+    /** Dòng ngày trên màn hình chính: ngắn gọn kèm ngày âm lịch (chỉ dùng cho tiếng Việt). */
+    public static String formatSceneDateCompact(Context c, Date date) {
+        String lang = getLang(c);
+        if (LANG_VI.equals(lang)) {
+            Calendar cal = Calendar.getInstance();
+            cal.setTime(date);
+            LunarCalendar.LunarDate l = LunarCalendar.solarToLunar(
+                    cal.get(Calendar.DAY_OF_MONTH),
+                    cal.get(Calendar.MONTH) + 1,
+                    cal.get(Calendar.YEAR));
+            return new SimpleDateFormat("EEEE, dd/MM/yyyy", locale(c)).format(date)
+                    + "  \u00b7  \u00c2m l\u1ecbch: " + l.day + "/" + l.month + (l.leap ? " nhu\u1eadn" : "");
+        }
+        return formatSceneDate(c, date);
     }
 
     /** True when the active language is written right to left and the UI should be mirrored. */

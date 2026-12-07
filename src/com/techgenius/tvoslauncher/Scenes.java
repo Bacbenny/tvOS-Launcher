@@ -2075,7 +2075,7 @@ public final class Scenes {
                 canvas.drawText(greeting, greetX, greetBaselineY, greetPaint);
             }
 
-            String dateStr = I18n.formatSceneDate(ctx, new Date());
+            String dateStr = I18n.formatSceneDateCompact(ctx, new Date());
             String fullHeader = dateStr;
             if (weatherTemp != null && !weatherTemp.isEmpty()) {
                 String wxDesc = weatherDesc != null && !weatherDesc.isEmpty()

@@ -1,9 +1,11 @@
 package com.techgenius.tvoslauncher;
 
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.text.TextUtils;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -12,11 +14,25 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 final class NetTvWidget {
-    static final String PKG = "ar.tvplayer.tv";
-    static final String APP_NAME = "TiviMate";
+    static final String PKG = "net.fptplay.ottbox";
+    static final String APP_NAME = "FPT Play";
     static final String ACTIVITY = null; // dùng màn hình khởi động mặc định
     static final String LINE1 = "VTV1  ·  VTV2  ·  VTV3  ·  VTV4  ·  VTV5";
     static final String LINE2 = "VTV6  ·  VTV7  ·  VTV8  ·  VTV9  ·  HTV7";
+
+    /** Kênh trực tiếp trên FPT Play: tên hiển thị + đường dẫn xem trên fptplay.vn. */
+    private static final String[][] CHANNELS = {
+        {"VTV1", "https://fptplay.vn/xem-truyen-hinh/vtv1-hd"},
+        {"VTV2", "https://fptplay.vn/xem-truyen-hinh/vtv2-hd"},
+        {"VTV3", "https://fptplay.vn/xem-truyen-hinh/vtv3-hd"},
+        {"VTV4", "https://fptplay.vn/xem-truyen-hinh/vtv4-hd"},
+        {"VTV5", "https://fptplay.vn/xem-truyen-hinh/vtv5-hd"},
+        {"VTV6", "https://fptplay.vn/xem-truyen-hinh/vtv6-hd"},
+        {"VTV7", "https://fptplay.vn/xem-truyen-hinh/vtv7-hd"},
+        {"VTV8", "https://fptplay.vn/xem-truyen-hinh/vtv8-hd"},
+        {"VTV9", "https://fptplay.vn/xem-truyen-hinh/vtv9-hd"},
+        {"HTV7", "https://fptplay.vn/xem-truyen-hinh/htv7-hd"},
+    };
 
     private NetTvWidget() {}
 
@@ -85,11 +101,58 @@ final class NetTvWidget {
         col.addView(foot, p3);
 
         card.addView(col, new FrameLayout.LayoutParams(-1, -1));
-        card.setOnClickListener(v -> open(a));
+        card.setOnClickListener(v -> showChannelDialog(a));
         return card;
     }
 
-    // TiviMate là ứng dụng riêng cho TV (leanback) nên thử getLeanbackLaunchIntentForPackage trước.
+    // Sao chép cách dựng popup của widget phim (showTopMediaDialog): dialog kính, danh sách cuộn
+    // bằng createActionPill, điều khiển remote, đóng popup rồi mới xử lý lựa chọn.
+    private static void showChannelDialog(final MainActivity a) {
+        final android.app.Dialog d = HomeDashboard.createNativeGlassDialog(a);
+
+        LinearLayout panel = HomeDashboard.createModalContainer(a, dp(a, 580));
+        TextView title = new TextView(a);
+        title.setText("Truyền hình");
+        title.setTextColor(0xFFFFFFFF);
+        title.setTextSize(2, 20f);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        panel.addView(title);
+
+        LinearLayout col = new LinearLayout(a);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        for (int i = 0; i < CHANNELS.length; i++) {
+            final int idx = i;
+            TextView row = HomeDashboard.createActionPill(a, CHANNELS[i][0]);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    -1, -2);
+            rlp.topMargin = dp(a, 6);
+            row.setOnClickListener(v -> {
+                d.dismiss();
+                openChannel(a, CHANNELS[idx][0], CHANNELS[idx][1]);
+            });
+            col.addView(row, rlp);
+        }
+
+        TextView openApp = HomeDashboard.createActionPill(a, "Mở " + APP_NAME);
+        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(-1, -2);
+        olp.topMargin = dp(a, 6);
+        openApp.setOnClickListener(v -> {
+            d.dismiss();
+            open(a);
+        });
+        col.addView(openApp, olp);
+
+        HomeDashboard.addModalScrollList(a, panel, col, 310, 10);
+
+        HomeDashboard.presentNativeGlassDialog(a, d, panel);
+        if (col.getChildCount() > 0) {
+            final View firstRow = col.getChildAt(0);
+            firstRow.post(firstRow::requestFocus);
+        }
+    }
+
+    // FPT Play là ứng dụng TV (leanback) nên thử getLeanbackLaunchIntentForPackage trước.
     static void open(MainActivity a) {
         try {
             PackageManager pm = a.getPackageManager();
@@ -109,6 +172,17 @@ final class NetTvWidget {
             a.startActivity(it);
         } catch (Exception e) {
             Toast.makeText(a, "Không thể mở " + APP_NAME, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private static void openChannel(MainActivity a, String name, String url) {
+        try {
+            a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                    .setPackage(PKG)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (ActivityNotFoundException e) {
+            open(a);
+            Toast.makeText(a, "Hãy chọn kênh " + name + " trong " + APP_NAME, Toast.LENGTH_SHORT).show();
         }
     }
 }

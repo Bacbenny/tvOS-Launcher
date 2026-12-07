@@ -85,6 +85,23 @@ final class VietnameseHolidayCalendar {
             this.description = description;
             this.dayStartMs = dayStartMs;
         }
+
+        /** Ngày âm lịch tương ứng (tính lại khi cần, chỉ dùng trên thẻ widget). */
+        String lunarDate() {
+            Calendar cal = Calendar.getInstance(VN_TZ);
+            cal.setTimeInMillis(dayStartMs);
+            LunarCalendar.LunarDate ld = LunarCalendar.solarToLunar(
+                    cal.get(Calendar.DAY_OF_MONTH),
+                    cal.get(Calendar.MONTH) + 1,
+                    cal.get(Calendar.YEAR));
+            if (ld.month == 1 && ld.day <= 3 && !ld.leap) {
+                // Tết Nguyên Đán: ghi rõ ngày âm vì trùng dạng d/M với dương lịch
+                return ld.day + "/" + ld.month + " ÂL";
+            }
+            if (ld.month == 3 && ld.day == 10 && !ld.leap) return "10/3 ÂL";
+            if (ld.month == 8 && ld.day == 15 && !ld.leap) return "15/8 ÂL";
+            return "";
+        }
     }
 
     static View createWidgetCard(final MainActivity host) {
@@ -92,9 +109,24 @@ final class VietnameseHolidayCalendar {
         LinearLayout column = new LinearLayout(host);
         column.setOrientation(LinearLayout.VERTICAL);
 
+        LinearLayout headerRow = new LinearLayout(host);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView header = new TextView(host);
+        header.setSingleLine(true);
+        header.setEllipsize(TextUtils.TruncateAt.END);
         HomeDashboard.styleUnifiedWidgetHeader(host, null, header, "Ngày lễ Việt Nam");
-        column.addView(header, new LinearLayout.LayoutParams(
+        headerRow.addView(header, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView lunarBadge = new TextView(host);
+        LunarCalendar.LunarDate todayLunar = LunarCalendar.today();
+        lunarBadge.setText("ÂL " + todayLunar.day + "/" + todayLunar.month);
+        lunarBadge.setTextColor(0x88FFFFFF);
+        lunarBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
+        lunarBadge.setSingleLine(true);
+        headerRow.addView(lunarBadge, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        column.addView(headerRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         final TextView nextTitle = new TextView(host);
@@ -109,16 +141,16 @@ final class VietnameseHolidayCalendar {
         column.addView(nextTitle, titleParams);
 
         final TextView countdown = new TextView(host);
-        countdown.setTextColor(0xD9FFFFFF);
-        countdown.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        countdown.setTextColor(0xB8FFFFFF);
+        countdown.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f);
         countdown.setSingleLine(true);
         column.addView(countdown);
 
         final LinearLayout compactList = new LinearLayout(host);
-        compactList.setOrientation(LinearLayout.VERTICAL);
+        compactList.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams compactParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        compactParams.topMargin = dp(host, 4);
+        compactParams.topMargin = dp(host, 3);
         column.addView(compactList, compactParams);
 
         card.addView(column, new FrameLayout.LayoutParams(
@@ -146,21 +178,43 @@ final class VietnameseHolidayCalendar {
             return;
         }
         Event first = events.get(0);
-        nextTitle.setText("Sắp tới: " + first.title);
-        countdown.setText("Còn " + daysUntil(first.dayStartMs) + " ngày  ·  " + formatDate(first.dayStartMs));
-        int max = Math.min(3, events.size() - 1);
-        for (int i = 0; i < max; i++) {
-            Event event = events.get(i + 1);
-            TextView row = new TextView(c);
-            row.setText(formatDate(event.dayStartMs) + "  " + event.title);
-            row.setTextColor(0xD1FFFFFF);
-            row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
-            row.setSingleLine(true);
-            row.setEllipsize(TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (i > 0) rowParams.topMargin = dp(c, 2);
-            compactList.addView(row, rowParams);
+        nextTitle.setText(daysUntil(first.dayStartMs) == 0
+                ? "Hôm nay: " + first.title : "Sắp tới: " + first.title);
+        String lunarSuffix = first.lunarDate();
+        countdown.setText("Còn " + daysUntil(first.dayStartMs) + " ngày  ·  "
+                + formatDateFull(first.dayStartMs)
+                + (lunarSuffix.isEmpty() ? "" : "  ·  " + lunarSuffix));
+
+        List<OfficialHoliday> official = upcomingOfficialHolidays(4);
+        for (int i = 0; i < official.size(); i++) {
+            OfficialHoliday h = official.get(i);
+            LinearLayout col = new LinearLayout(c);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setGravity(Gravity.CENTER_HORIZONTAL);
+
+            TextView date = new TextView(c);
+            date.setText(formatDate(h.dayStartMs));
+            date.setTextColor(0xCCFFD60A);
+            date.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8f);
+            date.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            date.setGravity(Gravity.CENTER_HORIZONTAL);
+            date.setSingleLine(true);
+            col.addView(date, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            TextView name = new TextView(c);
+            name.setText(h.title);
+            name.setTextColor(0xAAFFFFFF);
+            name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 7.8f);
+            name.setGravity(Gravity.CENTER_HORIZONTAL);
+            name.setMaxLines(2);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(name, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            LinearLayout.LayoutParams colParams = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            compactList.addView(col, colParams);
         }
     }
 
@@ -274,6 +328,52 @@ final class VietnameseHolidayCalendar {
         rowParams.bottomMargin = dp(c, 5);
         row.setLayoutParams(rowParams);
         return row;
+    }
+
+    /** Ngày nghỉ lễ chính thức: dòng trên ngày dương, dòng dưới tên hiển thị. */
+    private static final class OfficialHoliday {
+        final long dayStartMs;
+        final String title;
+        OfficialHoliday(long dayStartMs, String title) {
+            this.dayStartMs = dayStartMs;
+            this.title = title;
+        }
+    }
+
+    /** Danh sách ngày nghỉ lễ chính thức tiếp theo (theo thời gian), tối đa {@code limit} ngày. */
+    private static List<OfficialHoliday> upcomingOfficialHolidays(int limit) {
+        List<OfficialHoliday> out = new ArrayList<>();
+        Calendar cal = Calendar.getInstance(VN_TZ);
+        cal.setTimeInMillis(todayStartMs());
+        for (int i = 0; i < 400 && out.size() < limit; i++) {
+            int dd = cal.get(Calendar.DAY_OF_MONTH);
+            int mm = cal.get(Calendar.MONTH) + 1;
+            int yy = cal.get(Calendar.YEAR);
+            LunarCalendar.LunarDate ld = LunarCalendar.solarToLunar(dd, mm, yy);
+            String title = officialHolidayTitle(dd, mm, ld);
+            if (title != null) {
+                out.add(new OfficialHoliday(dayStartMs(yy, mm, dd), title));
+            }
+            cal.add(Calendar.DAY_OF_MONTH, 1);
+        }
+        return out;
+    }
+
+    private static String officialHolidayTitle(int dd, int mm, LunarCalendar.LunarDate ld) {
+        switch (mm * 100 + dd) {
+            case 101: return "Tết Dương lịch";
+            case 430: return "Giải phóng miền Nam";
+            case 501: return "Quốc tế Lao động";
+            case 902: return "Quốc khánh";
+            default: break;
+        }
+        if (ld.leap) return null;
+        switch (ld.month * 100 + ld.day) {
+            case 101: return "Tết Nguyên Đán";
+            case 310: return "Giỗ Tổ Hùng Vương";
+            case 815: return "Tết Trung thu";
+            default: return null;
+        }
     }
 
     private static List<Event> loadUpcoming(Context c) {
@@ -510,6 +610,10 @@ final class VietnameseHolidayCalendar {
 
     private static String formatDate(long epochMs) {
         return new SimpleDateFormat("dd/MM", VI).format(new java.util.Date(epochMs));
+    }
+
+    private static String formatDateFull(long epochMs) {
+        return new SimpleDateFormat("dd/MM/yyyy", VI).format(new java.util.Date(epochMs));
     }
 
     private static String currentDateLine() {
