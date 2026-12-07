@@ -204,8 +204,9 @@ final class VietnameseHolidayCalendar {
 
             TextView name = new TextView(c);
             name.setText(h.title);
-            name.setTextColor(0xAAFFFFFF);
+            name.setTextColor(0xCCFFFFFF);
             name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 7.8f);
+            name.setTypeface(Ui.font(c, "semibold"));
             name.setGravity(Gravity.CENTER_HORIZONTAL);
             name.setMaxLines(2);
             name.setEllipsize(TextUtils.TruncateAt.END);
@@ -282,9 +283,13 @@ final class VietnameseHolidayCalendar {
         background.setCornerRadius(dp(c, 11));
         background.setColor(0x2CFFFFFF);
         row.setBackground(background);
+        final TextView[] focusTexts = new TextView[4];
         row.setOnFocusChangeListener((v, focused) -> {
             background.setColor(focused ? 0xD9FFFFFF : 0x2CFFFFFF);
-            if (focused) row.post(() -> scroll.requestChildFocus(row, row));
+            if (focusTexts[0] != null) focusTexts[0].setTextColor(focused ? 0xFF9A6B00 : 0xFFFFE27A);
+            if (focusTexts[1] != null) focusTexts[1].setTextColor(focused ? 0xFF111114 : Color.WHITE);
+            if (focusTexts[2] != null) focusTexts[2].setTextColor(focused ? 0xFF3C4150 : 0xB8FFFFFF);
+            if (focusTexts[3] != null) focusTexts[3].setTextColor(focused ? 0xFF111114 : 0xFFE2E8F0);
         });
 
         TextView date = new TextView(c);
@@ -292,6 +297,7 @@ final class VietnameseHolidayCalendar {
         date.setTextColor(0xFFFFE27A);
         date.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         date.setTypeface(Ui.font(c, "semibold"));
+        focusTexts[0] = date;
         row.addView(date, new LinearLayout.LayoutParams(dp(c, 58), ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout text = new LinearLayout(c);
@@ -303,6 +309,7 @@ final class VietnameseHolidayCalendar {
         name.setTypeface(Ui.font(c, "semibold"));
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
+        focusTexts[1] = name;
         text.addView(name);
         if (!event.description.isEmpty()) {
             TextView description = new TextView(c);
@@ -311,6 +318,7 @@ final class VietnameseHolidayCalendar {
             description.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
             description.setSingleLine(true);
             description.setEllipsize(TextUtils.TruncateAt.END);
+            focusTexts[2] = description;
             text.addView(description);
         }
         row.addView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -321,6 +329,7 @@ final class VietnameseHolidayCalendar {
         remaining.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         remaining.setGravity(Gravity.END);
         remaining.setSingleLine(true);
+        focusTexts[3] = remaining;
         row.addView(remaining, new LinearLayout.LayoutParams(dp(c, 82), ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
