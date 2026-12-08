@@ -43,6 +43,8 @@ final class VietnameseHolidayCalendar {
     private static final TimeZone VN_TZ = TimeZone.getTimeZone(TZ_ID);
     private static final Locale VI = Locale.forLanguageTag("vi-VN");
     private static final long DAY_MS = 86_400_000L;
+    /** Popup hiển thị mọi sự kiện trong số tháng tới này. */
+    private static final int UPCOMING_MONTHS = 12;
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
@@ -385,7 +387,7 @@ final class VietnameseHolidayCalendar {
         String body = readAsset(c);
         if (body.isEmpty()) return Collections.emptyList();
         long today = todayStartMs();
-        long end = addYears(today, 10);
+        long end = addMonths(today, UPCOMING_MONTHS);
         List<Definition> definitions = parseDefinitions(body);
         List<Event> result = new ArrayList<>();
         Set<String> seen = new HashSet<>();
@@ -399,7 +401,6 @@ final class VietnameseHolidayCalendar {
                 return byDate != 0 ? byDate : a.title.compareTo(b.title);
             }
         });
-        if (result.size() > 20) return new ArrayList<>(result.subList(0, 20));
         return result;
     }
 
@@ -596,10 +597,10 @@ final class VietnameseHolidayCalendar {
         return cal.getTimeInMillis();
     }
 
-    private static long addYears(long source, int years) {
+    private static long addMonths(long source, int months) {
         Calendar cal = Calendar.getInstance(VN_TZ);
         cal.setTimeInMillis(source);
-        cal.add(Calendar.YEAR, years);
+        cal.add(Calendar.MONTH, months);
         return cal.getTimeInMillis();
     }
 
