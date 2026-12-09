@@ -67,6 +67,7 @@
         android:banner="@drawable/banner"
         android:theme="@style/HomeTheme"
         android:requestLegacyExternalStorage="true"
+        android:usesCleartextTraffic="true"
         android:allowBackup="false">
 
         <activity
@@ -153,6 +154,14 @@
         <!-- Now in Cinemas: full-screen trailer player (platform VideoView). -->
         <activity
             android:name=".TrailerActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:screenOrientation="landscape"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density" />
+        <!-- IPTV: phát kênh Truyền hình toàn màn hình ngay trong launcher. -->
+        <activity
+            android:name=".IptvPlayerActivity"
             android:exported="false"
             android:excludeFromRecents="true"
             android:screenOrientation="landscape"
