@@ -22,7 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Trình phát IPTV tích hợp: bấm kênh trong popup Truyền hình là phát toàn màn hình ngay trong launcher.
+ * Trình phát IPTV tích hợp: bấm kênh trong popup Sports TV là phát toàn màn hình ngay trong launcher.
  * Dùng VideoView của Android (không thêm thư viện). Header riêng (Referer, User-Agent...) được truyền
  * trực tiếp; nếu lỗi thì tự thử lại qua {@link IptvProxy}. Phím trái/phải hoặc CH+/CH- để đổi kênh,
  * Back để thoát.
@@ -223,6 +223,10 @@ public final class IptvPlayerActivity extends Activity {
                 if (video.isPlaying()) video.pause();
                 else video.start();
                 return true;
+            case KeyEvent.KEYCODE_BACK:
+            case KeyEvent.KEYCODE_ESCAPE:
+                NetTvWidget.requestReopen(); // Quay lại -> hiện lại popup Sports TV
+                return super.onKeyDown(keyCode, event);
             default:
                 return super.onKeyDown(keyCode, event);
         }
