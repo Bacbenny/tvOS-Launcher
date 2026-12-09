@@ -40,7 +40,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Widget "Truyền hình": popup là danh sách kênh lấy từ playlist IPTV (M3U/M3U8) động của người dùng.
+ * Widget "Sports TV": popup là danh sách kênh lấy từ playlist IPTV (M3U/M3U8) động của người dùng.
  * Danh sách được tải lại khi mở popup, định kỳ ở nền, và lưu cache để dùng khi mất mạng.
  */
 final class NetTvWidget {
@@ -71,6 +71,7 @@ final class NetTvWidget {
     // ------------------------------------------------------------------ trạng thái
     private static volatile List<Channel> channels = new ArrayList<>();
     private static volatile boolean fetching = false;
+    private static volatile boolean pendingForce = false;
     private static volatile String lastError = null;
     private static volatile long loadedAt = 0L;
     private static boolean periodicScheduled = false;
@@ -78,6 +79,23 @@ final class NetTvWidget {
     private static Runnable cardBinder = null;
     /** Đặt khi popup đang mở: dựng lại danh sách + dòng trạng thái. */
     private static Runnable dialogUpdater = null;
+
+    /** Bật khi người dùng bấm Quay lại ở trình phát: MainActivity mở lại popup Sports TV thay vì dừng ở màn hình chính. */
+    private static volatile boolean reopenRequested = false;
+    /** Kênh vừa phát từ popup, để đặt lại tiêu điểm đúng dòng khi mở lại. */
+    private static volatile String lastPlayedUrl = null;
+
+    /** Trình phát gọi khi người dùng bấm Quay lại (không gọi khi bấm Home). */
+    static void requestReopen() {
+        if (lastPlayedUrl != null) reopenRequested = true;
+    }
+
+    /** MainActivity.onResume gọi: nếu vừa quay về từ trình phát bằng nút Quay lại thì hiện lại popup. */
+    static void reopenIfRequested(final MainActivity a) {
+        if (!reopenRequested) return;
+        reopenRequested = false;
+        a.handler.post(() -> showChannelDialog(a));
+    }
 
     private NetTvWidget() {}
 
@@ -142,8 +160,8 @@ final class NetTvWidget {
         et.setText(getUrl(c));
         et.setSingleLine(true);
         AlertDialog ad = new AlertDialog.Builder(c, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Link IPTV (Truyền hình)")
-                .setMessage("Nhập link danh sách M3U/M3U8. Popup Truyền hình sẽ tự cập nhật theo danh sách này.")
+                .setTitle("Thêm playlist (Sports TV)")
+                .setMessage("Nhập link danh sách M3U/M3U8. Widget Sports TV (thẻ ngoài và popup) sẽ tự cập nhật theo danh sách này.")
                 .setView(et)
                 .setPositiveButton("Lưu", (dlg, w) -> {
                     String v = et.getText() == null ? "" : et.getText().toString().trim();
@@ -353,7 +371,10 @@ final class NetTvWidget {
 
     /** Tải lại playlist ở nền. force=false thì bỏ qua nếu bản hiện có còn mới. */
     static void refresh(final MainActivity a, final boolean force) {
-        if (fetching) return;
+        if (fetching) {
+            if (force) pendingForce = true; // đang tải dở (có thể là link cũ): tải lại khi xong
+            return;
+        }
         if (!force && !channels.isEmpty() && System.currentTimeMillis() - loadedAt < MIN_REFRESH_MS) return;
         fetching = true;
         a.handler.post(NetTvWidget::onChanged);
@@ -362,7 +383,9 @@ final class NetTvWidget {
             try {
                 String text = download(u);
                 List<Channel> l = parseM3u(text);
-                if (l.isEmpty()) {
+                if (!u.equals(getUrl(a))) {
+                    pendingForce = true; // link đã đổi trong lúc tải: bỏ kết quả cũ
+                } else if (l.isEmpty()) {
                     lastError = "Danh sách trống";
                 } else {
                     saveCache(a, text);
@@ -375,7 +398,12 @@ final class NetTvWidget {
                 lastError = "Không tải được danh sách";
             } finally {
                 fetching = false;
-                a.handler.post(NetTvWidget::onChanged);
+                final boolean again = pendingForce;
+                pendingForce = false;
+                a.handler.post(() -> {
+                    onChanged();
+                    if (again) refresh(a, true);
+                });
             }
         });
     }
@@ -530,7 +558,7 @@ final class NetTvWidget {
             TextView t = new TextView(a);
             if (p.live) {
                 t.setText("LIVE");
-                t.setTextColor(0xFFFF6B6B);
+                t.setTextColor(0xFF4ADE80);
             } else {
                 t.setText(p.parsed ? (p.date.equals(today) ? p.time : p.date + " " + p.time) : "—");
                 t.setTextColor(0xCCFFD60A);
@@ -571,7 +599,7 @@ final class NetTvWidget {
         HomeDashboard.styleUnifiedWidgetHeader(a, null, header, "SPORTS TV");
         headerRow.addView(header, new LinearLayout.LayoutParams(0, -2, 1f));
         final TextView badge = new TextView(a);
-        badge.setTextColor(0xFFFF6B6B);
+        badge.setTextColor(0xFF4ADE80);
         badge.setTextSize(2, 9f);
         badge.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         badge.setSingleLine(true);
@@ -631,19 +659,37 @@ final class NetTvWidget {
         final Dialog d = HomeDashboard.createNativeGlassDialog(a);
 
         LinearLayout panel = HomeDashboard.createModalContainer(a, dp(a, 580));
+        LinearLayout headerRow = new LinearLayout(a);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        headerRow.setClipChildren(false);
+        headerRow.setClipToPadding(false);
+
+        LinearLayout titleCol = new LinearLayout(a);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
         TextView title = new TextView(a);
-        title.setText("Truyền hình");
+        title.setText("SPORTS TV");
         title.setTextColor(0xFFFFFFFF);
         title.setTextSize(2, 20f);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        panel.addView(title);
+        titleCol.addView(title);
 
         final TextView status = new TextView(a);
         status.setTextColor(0xB8FFFFFF);
         status.setTextSize(2, 10f);
         LinearLayout.LayoutParams stp = new LinearLayout.LayoutParams(-1, -2);
         stp.topMargin = dp(a, 2);
-        panel.addView(status, stp);
+        titleCol.addView(status, stp);
+        headerRow.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        // Góc phải: thêm playlist của người dùng. Lưu xong thì thẻ ngoài widget cũng đổi theo.
+        TextView addPl = HomeDashboard.createActionPill(a, "+  Thêm playlist");
+        addPl.setOnClickListener(v -> promptUrlDialog(a, () -> {
+            onChanged();      // xóa danh sách cũ ngay trên thẻ + popup
+            refresh(a, true); // tải playlist mới, xong sẽ đồng bộ lại cả thẻ ngoài
+        }));
+        headerRow.addView(addPl, new LinearLayout.LayoutParams(-2, -2));
+        panel.addView(headerRow, new LinearLayout.LayoutParams(-1, -2));
 
         final LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -662,6 +708,7 @@ final class NetTvWidget {
                 col.addView(reload, rl);
 
                 List<Channel> list = channels;
+                int playedIdx = -1;
                 String lastGroup = null;
                 for (int i = 0; i < list.size(); i++) {
                     final Channel ch = list.get(i);
@@ -683,14 +730,20 @@ final class NetTvWidget {
                     attachLogo(a, row, ch.logo);
                     LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
                     rlp.topMargin = dp(a, 6);
+                    if (focusIdx < 0 && playedIdx < 0 && ch.url != null && ch.url.equals(lastPlayedUrl)) {
+                        playedIdx = col.getChildCount(); // vị trí dòng sắp thêm
+                    }
                     row.setOnClickListener(v -> {
                         d.dismiss();
+                        lastPlayedUrl = ch.url;
+                        reopenRequested = false;
                         playChannel(a, ch);
                     });
                     col.addView(row, rlp);
                 }
 
                 int target = focusIdx;
+                if (target < 0 && playedIdx >= 0) target = playedIdx; // mở lại: về đúng kênh vừa xem
                 if (target < 0) target = col.getChildCount() > 1 ? 1 : 0; // lần đầu: kênh đầu tiên
                 target = Math.min(target, col.getChildCount() - 1);
                 for (int k = target; k >= 0; k--) {
