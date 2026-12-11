@@ -69,7 +69,7 @@ final class Inputs {
     }
 
     static boolean showCard(Context c) {
-        return prefs(c).getBoolean(K_CARD, true);
+        return prefs(c).getBoolean(K_CARD, false);
     }
 
     static boolean showButton(Context c) {
