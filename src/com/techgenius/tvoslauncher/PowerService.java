@@ -149,6 +149,35 @@ public class PowerService extends AccessibilityService {
         return s != null ? s : fallback;
     }
 
+    /**
+     * Repairs Accessibility Service on unlocked boot / package update (fixes MIUI TV resetting
+     * enabled_accessibility_services on reboot or adb install -r) and reports whether Home
+     * should be forced to foreground because FallbackHome or Home Fix is active.
+     */
+    public static boolean onBootOrPackageReplaced(Context c, boolean isLockedBoot) {
+        if (c == null || isLockedBoot) return false;
+        Context appCtx = c.getApplicationContext();
+        if (Build.VERSION.SDK_INT >= 24) {
+            try {
+                android.os.UserManager um = (android.os.UserManager) appCtx.getSystemService(Context.USER_SERVICE);
+                if (um != null && !um.isUserUnlocked()) return false;
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            LocalAdb.ensureKeepAliveWatchdog(appCtx);
+            LocalAdb.checkAndRepairPermissionsIfNeeded(appCtx, true);
+            LocalAdb.scheduleKeepAliveRepair(appCtx, 4_000L);
+            LocalAdb.scheduleKeepAliveRepair(appCtx, 12_000L);
+        } catch (Throwable ignored) {
+        }
+        try {
+            return ButtonMapper.isHomeFixEnabled(appCtx) || Perms.isFallbackHomeActive(appCtx);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private void setKeyFilteringEnabled(boolean enable) {
         if (keyFilterCurrentlyEnabled == enable) return;
         try {
@@ -1415,6 +1444,21 @@ public class PowerService extends AccessibilityService {
             }
             RecentAppsOverlay.recordAppUsed(this, fgPkg);
             MediaWatchService.pollActiveSessionsAsync(this);
+
+            // Escape Android FallbackHome (e.g. Xiaomi MiTV-ASTP0 when stock launcher is disabled)
+            if (clsName.toLowerCase(java.util.Locale.US).contains("fallbackhome")) {
+                boolean unlocked = true;
+                if (Build.VERSION.SDK_INT >= 24) {
+                    try {
+                        android.os.UserManager um = (android.os.UserManager) getSystemService(Context.USER_SERVICE);
+                        if (um != null && !um.isUserUnlocked()) unlocked = false;
+                    } catch (Throwable ignored) { }
+                }
+                if (unlocked) {
+                    BootReceiver.launchHomeImmediately(this);
+                    return;
+                }
+            }
 
             // Caffeine Mode: deny Android TV's automatic Ambient Mode / Backdrop / Dream screensaver
             if (isCaffeineEnabled(this)
