@@ -94,7 +94,8 @@
         </activity>
 
         <receiver android:name=".SleepReceiver" android:exported="false" />
-        <receiver android:name=".AppUpdater$InstallStatusReceiver" android:exported="true">
+        <!-- Không export: receiver nhận EXTRA_INTENT từ PackageInstaller; MY_PACKAGE_REPLACED là broadcast hệ thống nên vẫn tới được. -->
+        <receiver android:name=".AppUpdater$InstallStatusReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
