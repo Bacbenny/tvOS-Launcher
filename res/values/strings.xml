@@ -1756,4 +1756,9 @@
     <string name="text_clock_color">"Clock color"</string>
     <string name="text_dock_style_banners">"Banners"</string>
     <string name="text_dock_style_compact">"Compact Square"</string>
+    <string name="text_request_body_too_large" formatted="false">"Request is too large"</string>
+    <string name="text_upload_too_large" formatted="false">"File is too large to upload"</string>
+    <string name="text_upload_size_required" formatted="false">"Upload size is missing"</string>
+    <string name="text_upload_not_enough_space" formatted="false">"Not enough free space on the TV for this file"</string>
+    <string name="text_upload_interrupted" formatted="false">"Upload was interrupted. Please try again"</string>
 </resources>
