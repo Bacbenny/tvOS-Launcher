@@ -1381,6 +1381,8 @@ public final class AppUpdater {
                 }
                 return;
             }
+            // Chỉ xử lý callback do chính app tạo (PendingIntent mang ACTION_INSTALL_STATUS).
+            if (!ACTION_INSTALL_STATUS.equals(intent.getAction())) return;
             int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -1);
             Activity liveAct = activeInstallerActivityRef != null ? activeInstallerActivityRef.get() : null;
             if (liveAct != null && liveAct.isFinishing()) {

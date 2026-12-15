@@ -660,9 +660,9 @@ public class MainActivity extends Activity {
         if (level >= TRIM_MEMORY_UI_HIDDEN) {
             if (Scenes.isScenesLook(this)) {
                 if (wallView != null && wallView.getDrawable() instanceof BitmapDrawable) {
-                    Bitmap wb = ((BitmapDrawable) wallView.getDrawable()).getBitmap();
+                    // Chỉ tháo tham chiếu, không recycle(): bitmap có thể vẫn đang được RenderThread
+                    // hoặc sceneView giữ, recycle thủ công gây crash "recycled bitmap". GC sẽ thu hồi.
                     wallView.setImageDrawable(null);
-                    if (wb != null && !wb.isRecycled()) wb.recycle();
                 }
             }
             if (sceneHome != null) {
@@ -1096,12 +1096,11 @@ public class MainActivity extends Activity {
         }
         if (scenes) {
             if (wallView.getDrawable() instanceof BitmapDrawable) {
-                Bitmap wb = ((BitmapDrawable) wallView.getDrawable()).getBitmap();
                 wallView.setImageDrawable(null);
-                if (wb != null && !wb.isRecycled()) wb.recycle();
             }
-            if (wallBlur != null && !wallBlur.isRecycled()) {
-                wallBlur.recycle();
+            if (wallBlur != null) {
+                // Không recycle(): glassBg có thể vẫn trỏ tới cùng bitmap này.
+                if (glassBg == wallBlur) glassBg = null;
                 wallBlur = null;
             }
         } else {
@@ -1403,17 +1402,13 @@ public class MainActivity extends Activity {
         }
         wallPrefetch = null;
         if (wp == null) wp = makeWallpaper(style);
-        Bitmap oldWp = wallView.getDrawable() instanceof BitmapDrawable
-                ? ((BitmapDrawable) wallView.getDrawable()).getBitmap() : null;
         wallView.setImageBitmap(wp);
         if (sceneHome != null) {
             sceneHome.sceneView.setClassicWallpaperBitmap(wp);
         }
-        if (oldWp != null && oldWp != wp && !oldWp.isRecycled()) oldWp.recycle();
-        Bitmap oldBlur = wallBlur;
+        // Không recycle() bitmap cũ: nó có thể còn nằm trong display list của RenderThread.
         wallBlur = Ui.glassBackdrop(wp, 192, 108);
         if (!heroShown || heroBlur == null) glassBg = wallBlur;
-        if (oldBlur != null && oldBlur != wallBlur && !oldBlur.isRecycled()) oldBlur.recycle();
         invalidateGlass();
     }
 

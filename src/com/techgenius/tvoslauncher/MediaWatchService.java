@@ -283,11 +283,38 @@ public class MediaWatchService extends NotificationListenerService {
             return "";
         }
 
-        static synchronized void record(Context c, String pkg, MediaMetadata m, PlaybackState s) {
+        /**
+         * Ghi Continue Watching trên một luồng nền duy nhất. Việc này gồm đọc/ghi JSON, scale bitmap,
+         * nén JPEG và ghi file nên không được chạy trên main thread (callback MediaController được
+         * đăng ký với MAIN_HANDLER). Một luồng đơn giữ nguyên thứ tự các lần ghi.
+         */
+        private static final java.util.concurrent.ExecutorService RECORD_EXEC =
+                java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                    Thread t = new Thread(r, "cw-record");
+                    t.setDaemon(true);
+                    return t;
+                });
+
+        static void record(Context c, String pkg, MediaMetadata m, PlaybackState s) {
             record(c, pkg, m, s, null);
         }
 
-        static synchronized void record(Context c, String pkg, MediaMetadata m, PlaybackState s, CharSequence queueTitle) {
+        static void record(Context c, String pkg, MediaMetadata m, PlaybackState s, CharSequence queueTitle) {
+            if (c == null || pkg == null) return;
+            final Context appCtx = c.getApplicationContext() != null ? c.getApplicationContext() : c;
+            try {
+                RECORD_EXEC.execute(() -> {
+                    try {
+                        recordNow(appCtx, pkg, m, s, queueTitle);
+                    } catch (Throwable t) {
+                        android.util.Log.w("tvOSLauncher", "Continue Watching record failed", t);
+                    }
+                });
+            } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            }
+        }
+
+        private static synchronized void recordNow(Context c, String pkg, MediaMetadata m, PlaybackState s, CharSequence queueTitle) {
             if (pkg == null || pkg.equals(c.getPackageName())) return;
             String title = "";
             String sub = "";
