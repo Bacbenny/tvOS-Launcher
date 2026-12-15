@@ -1734,4 +1734,9 @@
     <string name="text_clock_color">"Màu đồng hồ"</string>
     <string name="text_dock_style_banners">"Biểu ngữ ngang"</string>
     <string name="text_dock_style_compact">"Ô vuông gọn"</string>
+    <string name="text_request_body_too_large" formatted="false">"Yêu cầu quá lớn"</string>
+    <string name="text_upload_too_large" formatted="false">"Tệp quá lớn để tải lên"</string>
+    <string name="text_upload_size_required" formatted="false">"Thiếu thông tin dung lượng tệp tải lên"</string>
+    <string name="text_upload_not_enough_space" formatted="false">"TV không đủ dung lượng trống cho tệp này"</string>
+    <string name="text_upload_interrupted" formatted="false">"Quá trình tải lên bị gián đoạn. Vui lòng thử lại"</string>
 </resources>
