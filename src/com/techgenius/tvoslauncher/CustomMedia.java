@@ -750,8 +750,50 @@ public final class CustomMedia {
 
     // ---------------------------------------------------------------- Custom Wallpapers (Unlimited Slots + 3 Modes)
 
+    /** Người dùng đã bật Max Resolution VÀ thiết bị đủ bộ nhớ để dùng an toàn. */
     public static boolean isMaxResolutionWallpaperEnabled(Context c) {
+        return isMaxResolutionWallpaperRequested(c) && isMaxResolutionSupported(c);
+    }
+
+    /** Giá trị công tắc người dùng chọn, chưa xét giới hạn bộ nhớ. */
+    public static boolean isMaxResolutionWallpaperRequested(Context c) {
         return c != null && prefs(c).getBoolean(KEY_MAX_RES_WALLPAPER, false);
+    }
+
+    private static volatile boolean maxResOomHit;
+    private static volatile Boolean maxResSupportedCache;
+
+    /**
+     * Ảnh nền gốc có thể tới 4096 px (khoảng 33-64 MB mỗi bitmap). Chỉ cho phép khi heap của app
+     * từ 256 MB trở lên, máy không phải low-RAM và chưa từng gặp OutOfMemoryError trong phiên này.
+     */
+    public static boolean isMaxResolutionSupported(Context c) {
+        if (maxResOomHit) return false;
+        Boolean cached = maxResSupportedCache;
+        if (cached == null) {
+            boolean ok = true;
+            try {
+                if (Runtime.getRuntime().maxMemory() < 256L * 1024L * 1024L) ok = false;
+                if (ok && c != null) {
+                    android.app.ActivityManager am =
+                            (android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
+                    if (am != null && am.isLowRamDevice()) ok = false;
+                }
+            } catch (Throwable ignored) {
+            }
+            cached = ok;
+            maxResSupportedCache = cached;
+        }
+        return cached;
+    }
+
+    /** Gọi khi gặp OutOfMemoryError lúc xử lý ảnh nền: tự quay về chế độ nén cho tới khi khởi động lại. */
+    public static void onWallpaperOutOfMemory(Context c) {
+        maxResOomHit = true;
+        try {
+            clearAllWallpaperCaches();
+        } catch (Throwable ignored) {
+        }
     }
 
     public static void setMaxResolutionWallpaperEnabled(Context c, boolean enabled) {
@@ -1144,6 +1186,19 @@ public final class CustomMedia {
     }
 
     public static Bitmap getCustomSceneWallpaper(Context c, int slot, int reqW, int reqH) {
+        try {
+            return getCustomSceneWallpaper__guarded(c, slot, reqW, reqH);
+        } catch (OutOfMemoryError oom) {
+            onWallpaperOutOfMemory(c);
+            try {
+                return getCustomSceneWallpaper__guarded(c, slot, reqW, reqH);
+            } catch (OutOfMemoryError again) {
+                return null;
+            }
+        }
+    }
+
+    private static Bitmap getCustomSceneWallpaper__guarded(Context c, int slot, int reqW, int reqH) {
         if (c == null) return null;
         int s = Math.max(1, slot);
         long ts = getCustomSceneTimestamp(c, s);
@@ -1171,6 +1226,8 @@ public final class CustomMedia {
                 }
             }
             return b;
+        } catch (OutOfMemoryError oom) {
+            throw oom; // để lớp bọc ngoài tắt Max Resolution rồi thử lại
         } catch (Throwable t) {
             return null;
         }
@@ -1219,6 +1276,19 @@ public final class CustomMedia {
     }
 
     public static Bitmap getCustomSceneForeground(Context c, int slot, int reqW, int reqH) {
+        try {
+            return getCustomSceneForeground__guarded(c, slot, reqW, reqH);
+        } catch (OutOfMemoryError oom) {
+            onWallpaperOutOfMemory(c);
+            try {
+                return getCustomSceneForeground__guarded(c, slot, reqW, reqH);
+            } catch (OutOfMemoryError again) {
+                return null;
+            }
+        }
+    }
+
+    private static Bitmap getCustomSceneForeground__guarded(Context c, int slot, int reqW, int reqH) {
         if (c == null) return null;
         int s = Math.max(1, slot);
         File f = sceneFgFile(c, s);
@@ -1244,6 +1314,8 @@ public final class CustomMedia {
                 }
             }
             return b;
+        } catch (OutOfMemoryError oom) {
+            throw oom; // để lớp bọc ngoài tắt Max Resolution rồi thử lại
         } catch (Throwable t) {
             return null;
         }
@@ -1308,6 +1380,19 @@ public final class CustomMedia {
     }
 
     public static Bitmap getCustomClassicWallpaper(Context c, int slot) {
+        try {
+            return getCustomClassicWallpaper__guarded(c, slot);
+        } catch (OutOfMemoryError oom) {
+            onWallpaperOutOfMemory(c);
+            try {
+                return getCustomClassicWallpaper__guarded(c, slot);
+            } catch (OutOfMemoryError again) {
+                return null;
+            }
+        }
+    }
+
+    private static Bitmap getCustomClassicWallpaper__guarded(Context c, int slot) {
         if (c == null) return null;
         int s = Math.max(1, slot);
         long ts = prefs(c).getLong(classicWallTsKey(s), 0L);
@@ -1341,6 +1426,8 @@ public final class CustomMedia {
                 }
             }
             return b;
+        } catch (OutOfMemoryError oom) {
+            throw oom; // để lớp bọc ngoài tắt Max Resolution rồi thử lại
         } catch (Throwable t) {
             return null;
         }
@@ -1402,6 +1489,19 @@ public final class CustomMedia {
     }
 
     public static Bitmap getCustomLockWallpaper(Context c, int reqW, int reqH) {
+        try {
+            return getCustomLockWallpaper__guarded(c, reqW, reqH);
+        } catch (OutOfMemoryError oom) {
+            onWallpaperOutOfMemory(c);
+            try {
+                return getCustomLockWallpaper__guarded(c, reqW, reqH);
+            } catch (OutOfMemoryError again) {
+                return null;
+            }
+        }
+    }
+
+    private static Bitmap getCustomLockWallpaper__guarded(Context c, int reqW, int reqH) {
         if (c == null) return null;
         if (!isMaxResolutionWallpaperEnabled(c)) {
             return getCustomLockWallpaper(c);
@@ -1422,6 +1522,8 @@ public final class CustomMedia {
                 cachedLockWallTs = ts;
             }
             return b;
+        } catch (OutOfMemoryError oom) {
+            throw oom; // để lớp bọc ngoài tắt Max Resolution rồi thử lại
         } catch (Throwable t) {
             return null;
         }
@@ -1568,6 +1670,19 @@ public final class CustomMedia {
     }
 
     public static Bitmap getNextShuffledFolderBitmap(Context c, String scope, int reqW, int reqH, boolean advance) {
+        try {
+            return getNextShuffledFolderBitmap__guarded(c, scope, reqW, reqH, advance);
+        } catch (OutOfMemoryError oom) {
+            onWallpaperOutOfMemory(c);
+            try {
+                return getNextShuffledFolderBitmap__guarded(c, scope, reqW, reqH, advance);
+            } catch (OutOfMemoryError again) {
+                return null;
+            }
+        }
+    }
+
+    private static Bitmap getNextShuffledFolderBitmap__guarded(Context c, String scope, int reqW, int reqH, boolean advance) {
         if (c == null || scope == null) return null;
         String path = getWallpaperShuffleFolder(c, scope);
         if (path.isEmpty()) return null;
@@ -1771,6 +1886,19 @@ public final class CustomMedia {
     private static final java.util.Map<String, List<Runnable>> redditCallbacksMap = new java.util.HashMap<>();
 
     public static Bitmap getRedditWallpaperBitmap(Context c, String scope, int reqW, int reqH) {
+        try {
+            return getRedditWallpaperBitmap__guarded(c, scope, reqW, reqH);
+        } catch (OutOfMemoryError oom) {
+            onWallpaperOutOfMemory(c);
+            try {
+                return getRedditWallpaperBitmap__guarded(c, scope, reqW, reqH);
+            } catch (OutOfMemoryError again) {
+                return null;
+            }
+        }
+    }
+
+    private static Bitmap getRedditWallpaperBitmap__guarded(Context c, String scope, int reqW, int reqH) {
         if (c == null || scope == null) return null;
         long now = System.currentTimeMillis();
         int intervalMin = getRedditIntervalMinutes(c, scope);
@@ -2101,6 +2229,19 @@ public final class CustomMedia {
     }
 
     private static Bitmap decodeDownloadedWallpaperBytes(Context c, byte[] data) {
+        try {
+            return decodeDownloadedWallpaperBytes__guarded(c, data);
+        } catch (OutOfMemoryError oom) {
+            onWallpaperOutOfMemory(c);
+            try {
+                return decodeDownloadedWallpaperBytes__guarded(c, data);
+            } catch (OutOfMemoryError again) {
+                return null;
+            }
+        }
+    }
+
+    private static Bitmap decodeDownloadedWallpaperBytes__guarded(Context c, byte[] data) {
         if (data == null || data.length < 1024) return null;
         try {
             BitmapFactory.Options bounds = new BitmapFactory.Options();
@@ -2127,6 +2268,8 @@ public final class CustomMedia {
             opts.inSampleSize = sample;
             opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
             return BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+        } catch (OutOfMemoryError oom) {
+            throw oom; // để lớp bọc ngoài tắt Max Resolution rồi thử lại
         } catch (Throwable t) {
             return null;
         }

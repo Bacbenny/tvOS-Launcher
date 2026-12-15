@@ -1421,6 +1421,21 @@ public class PowerService extends AccessibilityService {
         if (instance != null) next(instance);
     }
 
+    // Giới hạn tần suất: mỗi lần đổi cửa sổ không còn truy vấn PackageManager/SharedPreferences
+    // và quét media session liên tục (gây giật trên TV yếu).
+    private String lastRecordedFgPkg;
+    private long lastRecordedFgAt;
+    private long lastMediaPollAt;
+    private final Runnable mediaPollRun = new Runnable() {
+        @Override public void run() {
+            lastMediaPollAt = SystemClock.elapsedRealtime();
+            try {
+                MediaWatchService.pollActiveSessionsAsync(PowerService.this);
+            } catch (Throwable ignored) {
+            }
+        }
+    };
+
     @Override
     public void onAccessibilityEvent(AccessibilityEvent e) {
         if (e != null && e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && e.getPackageName() != null) {
@@ -1445,13 +1460,21 @@ public class PowerService extends AccessibilityService {
                     foregroundIsGame = isGame;
                     setKeyFilteringEnabled(!isGame);
                 }
-                try {
-                    RecentAppsOverlay.recordAppUsed(this, fgPkg);
-                } catch (Throwable ignored) {
+                final long nowEv = SystemClock.elapsedRealtime();
+                if (!fgPkg.equals(lastRecordedFgPkg) || nowEv - lastRecordedFgAt > 5000L) {
+                    lastRecordedFgPkg = fgPkg;
+                    lastRecordedFgAt = nowEv;
+                    try {
+                        RecentAppsOverlay.recordAppUsed(this, fgPkg);
+                    } catch (Throwable ignored) {
+                    }
                 }
-                try {
-                    MediaWatchService.pollActiveSessionsAsync(this);
-                } catch (Throwable ignored) {
+                handler.removeCallbacks(mediaPollRun);
+                if (nowEv - lastMediaPollAt >= 1500L) {
+                    mediaPollRun.run();
+                } else {
+                    // Sự kiện bị gộp vẫn được xử lý ở cuối khoảng chờ để không mất trạng thái media.
+                    handler.postDelayed(mediaPollRun, 1500L);
                 }
 
                 // Escape Android FallbackHome (e.g. Xiaomi MiTV-ASTP0 when stock launcher is disabled)

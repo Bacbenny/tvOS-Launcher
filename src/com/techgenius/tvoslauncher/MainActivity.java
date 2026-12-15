@@ -202,6 +202,8 @@ public class MainActivity extends Activity {
     View dockRow;
     boolean returningFromSettings;
     final java.util.concurrent.ExecutorService io = Ui.newIdlePool(1, 20L, "home-io");
+    /** Tải lại danh sách app (PackageManager, icon, banner) ngoài luồng chính; tuần tự để giữ đúng thứ tự. */
+    final java.util.concurrent.ExecutorService appsExec = Ui.newIdlePool(1, 20L, "home-apps");
     final Runnable heroAdvance = () -> {
         if (this.search != null) scheduleAdvance();  // nothing to see under search; keep the slot
         else heroStep(1, false);
@@ -698,6 +700,7 @@ public class MainActivity extends Activity {
         handler.removeCallbacksAndMessages(null);
         stopSway(null);
         io.shutdownNow();
+        appsExec.shutdownNow();
         if (sceneHome != null) {
             sceneHome.sceneView.releaseCache();
             sceneHome.release();
@@ -1452,6 +1455,22 @@ public class MainActivity extends Activity {
     static final String FOLDER_SHUFFLE_WALL_KEY = "folder_shuffle";
 
     Bitmap makeWallpaper(String style) {
+        try {
+            return makeWallpaperImpl(style);
+        } catch (OutOfMemoryError oom) {
+            // Hết bộ nhớ: tắt Max Resolution rồi thử lại một lần ở độ phân giải nén.
+            CustomMedia.onWallpaperOutOfMemory(this);
+            try {
+                return makeWallpaperImpl(style);
+            } catch (OutOfMemoryError again) {
+                Bitmap tiny = Bitmap.createBitmap(64, 36, Bitmap.Config.RGB_565);
+                tiny.eraseColor(0xFF101018);
+                return tiny;
+            }
+        }
+    }
+
+    private Bitmap makeWallpaperImpl(String style) {
         int[] wb = CustomMedia.getPreferredWallpaperBounds(this);
         int reqW = wb[0], reqH = wb[1];
         if (CustomMedia.isCustomWallpaperEnabled(this, CustomMedia.SCOPE_CLASSIC)) {
@@ -4144,23 +4163,52 @@ public class MainActivity extends Activity {
 
     // ---------------------------------------------------------------- apps
 
+    /** Kết quả phần nặng của việc tải app; chỉ được đưa vào các trường của Activity trên luồng chính. */
+    static final class LoadedApps {
+        final Map<String, AppEntry> all = new LinkedHashMap<>();
+        List<Inputs.Input> inputs = new ArrayList<>();
+    }
+
+    /** Tải đồng bộ (dùng khi khởi động, đã chạy trên luồng nền qua io.submit). */
     void loadApps() {
-        all.clear();
-        apps.clear();
-        otherApps.clear();
-        hiddenApps.clear();
+        applyLoadedApps(resolveApps());
+    }
+
+    /** Tải lại ngoài luồng chính, rồi cập nhật dữ liệu và chạy {@code after} trên luồng chính. */
+    void loadAppsAsync(final Runnable after) {
+        try {
+            appsExec.execute(() -> {
+                LoadedApps r = null;
+                try {
+                    r = resolveApps();
+                } catch (Throwable ignored) {
+                }
+                final LoadedApps res = r;
+                runOnUiThread(() -> {
+                    if (isDestroyed() || isFinishing()) return;
+                    if (res != null) applyLoadedApps(res);
+                    if (after != null) after.run();
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+        }
+    }
+
+    /** Phần nặng: truy vấn PackageManager, nạp icon/banner. Không chạm vào trạng thái của Activity. */
+    LoadedApps resolveApps() {
+        final LoadedApps r = new LoadedApps();
         boolean scenesLook = Scenes.isScenesLook(this);
         PackageManager pm = getPackageManager();
         Set<String> pkgs = new HashSet<>();
-        addResolved(pm, Intent.CATEGORY_LEANBACK_LAUNCHER, pkgs, true, scenesLook);
-        addResolved(pm, Intent.CATEGORY_LAUNCHER, pkgs, false, scenesLook);
-        if (!pkgs.contains(TV_SETTINGS)) addSettingsEntry(pm);
-        if (com.techgenius.tvoslauncher.present.Presenter.enabled(this)) addPresentEntry();
-        inputs = Inputs.list(this);
-        if (Inputs.showCard(this) && (!inputs.isEmpty() || ControlPanelOverlay.hasCustomAction(this, ControlPanelOverlay.ACTION_INPUTS))) {
-            addInputsEntry();
+        addResolved(pm, Intent.CATEGORY_LEANBACK_LAUNCHER, pkgs, true, scenesLook, r.all);
+        addResolved(pm, Intent.CATEGORY_LAUNCHER, pkgs, false, scenesLook, r.all);
+        if (!pkgs.contains(TV_SETTINGS)) addSettingsEntry(pm, r.all);
+        if (com.techgenius.tvoslauncher.present.Presenter.enabled(this)) addPresentEntry(r.all);
+        r.inputs = Inputs.list(this);
+        if (Inputs.showCard(this) && (!r.inputs.isEmpty() || ControlPanelOverlay.hasCustomAction(this, ControlPanelOverlay.ACTION_INPUTS))) {
+            addInputsEntry(r.all);
         }
-        for (AppEntry e : all.values()) {
+        for (AppEntry e : r.all.values()) {
             if (CustomMedia.hasCustomAppIcon(this, e.key, e.pkg)) {
                 Bitmap cIcon = CustomMedia.getCustomAppIcon(this, e.key, e.pkg);
                 if (cIcon != null && !cIcon.isRecycled()) {
@@ -4175,6 +4223,17 @@ public class MainActivity extends Activity {
                 e.banner = new BitmapDrawable(getResources(), tvosCard(e));
             }
         }
+        return r;
+    }
+
+    /** Phần nhẹ: đưa kết quả vào các danh sách của Activity, sắp xếp theo cấu hình người dùng. */
+    void applyLoadedApps(LoadedApps r) {
+        all.clear();
+        all.putAll(r.all);
+        apps.clear();
+        otherApps.clear();
+        hiddenApps.clear();
+        inputs = r.inputs;
 
         Set<String> hidden = prefs.getStringSet(PREF_HIDDEN, Collections.emptySet());
         Set<String> other = prefs.getStringSet(PREF_OTHER, Collections.emptySet());
@@ -4213,7 +4272,7 @@ public class MainActivity extends Activity {
     }
 
     /** Fallback Settings tile for TVs whose settings app has no launcher entry. */
-    void addSettingsEntry(PackageManager pm) {
+    void addSettingsEntry(PackageManager pm, Map<String, AppEntry> out) {
         AppEntry s = new AppEntry();
         s.key = SETTINGS_KEY;
         s.pkg = TV_SETTINGS;
@@ -4228,7 +4287,7 @@ public class MainActivity extends Activity {
             s.icon = getDrawable(android.R.drawable.ic_menu_preferences);
         }
         s.color = 0xFF3A3A3C;
-        all.put(s.key, s);
+        out.put(s.key, s);
     }
 
     int priority(AppEntry e) {
@@ -4246,7 +4305,7 @@ public class MainActivity extends Activity {
     List<Inputs.Input> inputs = new ArrayList<>();
 
     /** Inputs card: a graphite tvOS-style card with the input glyph; OK opens the input picker. */
-    void addInputsEntry() {
+    void addInputsEntry(Map<String, AppEntry> out) {
         AppEntry e = new AppEntry();
         e.key = INPUTS_KEY;
         e.pkg = getPackageName();
@@ -4264,11 +4323,11 @@ public class MainActivity extends Activity {
         c.drawBitmap(g, (w - g.getWidth()) / 2f, (h - g.getHeight()) / 2f, null);
         e.banner = new BitmapDrawable(getResources(), b);
         e.icon = e.banner;
-        all.put(e.key, e);
+        out.put(e.key, e);
     }
 
     /** Presentation tile (shown while Presentation mode is on): tvOS-style card. */
-    void addPresentEntry() {
+    void addPresentEntry(Map<String, AppEntry> out) {
         AppEntry e = new AppEntry();
         e.key = PRESENT_KEY;
         e.pkg = getPackageName();
@@ -4281,10 +4340,10 @@ public class MainActivity extends Activity {
         Bitmap b = com.techgenius.tvoslauncher.present.PresentIcon.banner(360, 216);
         e.banner = new BitmapDrawable(getResources(), b);
         e.icon = e.banner;
-        all.put(e.key, e);
+        out.put(e.key, e);
     }
 
-    void addResolved(PackageManager pm, String category, Set<String> pkgs, boolean leanback, boolean scenesLook) {
+    void addResolved(PackageManager pm, String category, Set<String> pkgs, boolean leanback, boolean scenesLook, Map<String, AppEntry> out) {
         Intent q = new Intent(Intent.ACTION_MAIN).addCategory(category);
         for (ResolveInfo ri : pm.queryIntentActivities(q, 0)) {
             ActivityInfo ai = ri.activityInfo;
@@ -4306,7 +4365,7 @@ public class MainActivity extends Activity {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
             if (leanback) launch.addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
             e.launch = launch;
-            all.put(e.key, e);
+            out.put(e.key, e);
             pkgs.add(e.pkg);
         }
     }
@@ -4446,19 +4505,20 @@ public class MainActivity extends Activity {
     }
 
     void reload(String focusKey) {
-        loadApps();
-        if (folderMode && otherApps.isEmpty()) folderMode = false;
-        if (!Scenes.isScenesLook(this)) {
-            buildGrid();
-        }
-        if (sceneHome != null) sceneHome.rebuildDock();
-        shelfEntry = null;
-        if (Scenes.isScenesLook(this) && sceneHome != null) {
-            sceneHome.focusDock(Math.min(sceneHome.focusedDockIdx, Math.max(0, sceneHome.dockTiles.size() - 1)));
-        } else {
-            int i = focusKey == null ? -1 : indexOfKey(focusKey);
-            focusIndex(i >= 0 ? i : Math.min(focusedIndex, Math.max(0, shown.size() - 1)));
-        }
+        loadAppsAsync(() -> {
+            if (folderMode && otherApps.isEmpty()) folderMode = false;
+            if (!Scenes.isScenesLook(this)) {
+                buildGrid();
+            }
+            if (sceneHome != null) sceneHome.rebuildDock();
+            shelfEntry = null;
+            if (Scenes.isScenesLook(this) && sceneHome != null) {
+                sceneHome.focusDock(Math.min(sceneHome.focusedDockIdx, Math.max(0, sceneHome.dockTiles.size() - 1)));
+            } else {
+                int i = focusKey == null ? -1 : indexOfKey(focusKey);
+                focusIndex(i >= 0 ? i : Math.min(focusedIndex, Math.max(0, shown.size() - 1)));
+            }
+        });
     }
 
     void saveOrder() {
@@ -4486,7 +4546,7 @@ public class MainActivity extends Activity {
         }
         prefs.edit().putStringSet(PREF_OTHER, other).putStringSet(PREF_HIDDEN, hidden).apply();
         int i = focusedIndex;
-        loadApps();
+        loadAppsAsync(() -> {
         if (!toOther) {
             // Ensure restored app sits in the first dock row (top 10 non-settings apps)
             ensureInFirstDockRow(a.key);
@@ -4500,6 +4560,7 @@ public class MainActivity extends Activity {
         toast(toOther
                 ? I18n.resourceString(this, R.string.message_app_moved_to_other_apps, a.label)
                 : I18n.resourceString(this, R.string.message_app_back_home, a.label));
+        });
     }
 
     void ensureInFirstDockRow(String key) {
@@ -4540,7 +4601,7 @@ public class MainActivity extends Activity {
         }
         prefs.edit().putStringSet(PREF_HIDDEN, hidden).putStringSet(PREF_OTHER, other).apply();
         int i = focusedIndex;
-        loadApps();
+        loadAppsAsync(() -> {
         if (folderMode && otherApps.isEmpty()) folderMode = false;
         buildGrid();
         shelfEntry = null;
@@ -4550,6 +4611,7 @@ public class MainActivity extends Activity {
         toast(hide
                 ? I18n.resourceString(this, R.string.message_app_hidden, a.label)
                 : I18n.resourceString(this, R.string.message_app_back_home, a.label));
+        });
     }
 
     void registerPackageReceiver() {
@@ -6444,18 +6506,19 @@ public class MainActivity extends Activity {
         heroFront.setImageDrawable(null);
         heroBack.setImageDrawable(null);
         setHeroShown(false);
-        loadApps();
-        buildGrid();
-        shelfEntry = null;
-        if (Scenes.isScenesLook(this) && sceneHome != null) {
-            sceneHome.refreshWhoBar();
-            sceneHome.refreshKeepWatching();
-            sceneHome.rebuildDock();
-            sceneHome.focusDock(0);
-        } else {
-            focusIndex(0);
-            loadHero();
-        }
+        loadAppsAsync(() -> {
+            buildGrid();
+            shelfEntry = null;
+            if (Scenes.isScenesLook(this) && sceneHome != null) {
+                sceneHome.refreshWhoBar();
+                sceneHome.refreshKeepWatching();
+                sceneHome.rebuildDock();
+                sceneHome.focusDock(0);
+            } else {
+                focusIndex(0);
+                loadHero();
+            }
+        });
     }
 
     // ---------------------------------------------------------------- tvOS context menu

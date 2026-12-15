@@ -1930,17 +1930,27 @@ public final class Scenes {
                         || cachedFrameBmp.isRecycled()
                         || cachedFrameBmp.getWidth() != fw || cachedFrameBmp.getHeight() != fh
                         || cachedFrameBmp.getConfig() != cfg) {
-                    if (cachedFrameBmp == null || cachedFrameBmp.isRecycled()
-                            || cachedFrameBmp.getWidth() != fw || cachedFrameBmp.getHeight() != fh
-                            || cachedFrameBmp.getConfig() != cfg) {
-                        if (cachedFrameBmp != null && !cachedFrameBmp.isRecycled()) cachedFrameBmp.recycle();
-                        cachedFrameBmp = Bitmap.createBitmap(fw, fh, cfg);
-                    } else if (cfg == Bitmap.Config.ARGB_8888) {
-                        cachedFrameBmp.eraseColor(Color.TRANSPARENT);
+                    try {
+                        if (cachedFrameBmp == null || cachedFrameBmp.isRecycled()
+                                || cachedFrameBmp.getWidth() != fw || cachedFrameBmp.getHeight() != fh
+                                || cachedFrameBmp.getConfig() != cfg) {
+                            if (cachedFrameBmp != null && !cachedFrameBmp.isRecycled()) cachedFrameBmp.recycle();
+                            cachedFrameBmp = null;
+                            cachedFrameBmp = Bitmap.createBitmap(fw, fh, cfg);
+                        } else if (cfg == Bitmap.Config.ARGB_8888) {
+                            cachedFrameBmp.eraseColor(Color.TRANSPARENT);
+                        }
+                        Canvas off = new Canvas(cachedFrameBmp);
+                        drawScene(off, cur, fw, fh, 1f);
+                        cachedFrameKey = frameKey;
+                    } catch (OutOfMemoryError oom) {
+                        // Hết bộ nhớ: tắt Max Resolution cho phiên này và vẽ lại ở độ phân giải nén.
+                        cachedFrameBmp = null;
+                        cachedFrameKey = null;
+                        CustomMedia.onWallpaperOutOfMemory(getContext());
+                        postInvalidate();
+                        return;
                     }
-                    Canvas off = new Canvas(cachedFrameBmp);
-                    drawScene(off, cur, fw, fh, 1f);
-                    cachedFrameKey = frameKey;
                 }
                 bmpPaint.setAlpha(255);
                 canvas.drawBitmap(cachedFrameBmp, null, fullDstRect, bmpPaint);

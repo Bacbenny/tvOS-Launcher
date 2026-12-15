@@ -3101,7 +3101,12 @@ public class SettingsActivity extends Activity {
         row(I18n.resourceString(SettingsActivity.this, R.string.text_wallpaper_quality),
                 () -> CustomMedia.getWallpaperQualityLabel(this),
                 () -> {
-                    boolean next = !CustomMedia.isMaxResolutionWallpaperEnabled(this);
+                    boolean next = !CustomMedia.isMaxResolutionWallpaperRequested(this);
+                    if (next && !CustomMedia.isMaxResolutionSupported(this)) {
+                        Toast.makeText(this, I18n.resourceString(SettingsActivity.this,
+                                R.string.text_wallpaper_max_res_unsupported), Toast.LENGTH_LONG).show();
+                        return;
+                    }
                     CustomMedia.setMaxResolutionWallpaperEnabled(this, next);
                     SCENE_THUMB_CACHE.clear();
                     sCachedBackdropKey = null;
