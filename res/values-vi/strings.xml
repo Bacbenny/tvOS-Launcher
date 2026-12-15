@@ -1739,4 +1739,5 @@
     <string name="text_upload_size_required" formatted="false">"Thiếu thông tin dung lượng tệp tải lên"</string>
     <string name="text_upload_not_enough_space" formatted="false">"TV không đủ dung lượng trống cho tệp này"</string>
     <string name="text_upload_interrupted" formatted="false">"Quá trình tải lên bị gián đoạn. Vui lòng thử lại"</string>
+    <string name="text_wallpaper_max_res_unsupported">TV này không đủ bộ nhớ để dùng hình nền độ phân giải gốc.</string>
 </resources>
