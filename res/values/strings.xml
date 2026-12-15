@@ -1761,4 +1761,5 @@
     <string name="text_upload_size_required" formatted="false">"Upload size is missing"</string>
     <string name="text_upload_not_enough_space" formatted="false">"Not enough free space on the TV for this file"</string>
     <string name="text_upload_interrupted" formatted="false">"Upload was interrupted. Please try again"</string>
+    <string name="text_wallpaper_max_res_unsupported">This TV does not have enough memory for full-resolution wallpapers.</string>
 </resources>
