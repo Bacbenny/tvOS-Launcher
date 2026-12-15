@@ -47,6 +47,27 @@ final class AdminServer {
     static final int PORT = 8080;
     private static final String TAG = "tvOSPresent";
 
+    /** Giới hạn body JSON (playlist, điều khiển). Chặn OOM từ yêu cầu khổng lồ, kể cả khi chưa xác thực. */
+    private static final long MAX_JSON_BODY = 1L << 20;
+    /** /api/pair chỉ nhận {"pin":"123456"}: giới hạn rất nhỏ vì không cần xác thực. */
+    private static final long MAX_PAIR_BODY = 4L << 10;
+    /** Dung lượng tối đa một lần tải lên. */
+    private static final long MAX_UPLOAD_BYTES = 2L << 30;
+    /** Luôn chừa lại ngần này dung lượng trống cho hệ thống TV. */
+    private static final long MIN_FREE_RESERVE = 256L << 20;
+    /** Giới hạn phần header của một part multipart. */
+    private static final int MAX_PART_HEADER = 16 * 1024;
+
+    /** Lỗi từ chối có mã HTTP riêng (413, 507...). */
+    static final class PayloadException extends IOException {
+        final int status;
+
+        PayloadException(int status, String message) {
+            super(message);
+            this.status = status;
+        }
+    }
+
     interface Gateway {
         void reload();
 
@@ -121,6 +142,9 @@ final class AdminServer {
             if (r == null) return;
             try {
                 route(r, out);
+            } catch (PayloadException e) {
+                Log.w(TAG, r.method + " " + r.path + ": " + e.getMessage());
+                json(out, e.status, new JSONObject().put("error", e.getMessage()));
             } catch (Exception e) {
                 Log.w(TAG, r.method + " " + r.path + ": " + e);
                 String msg = e.getMessage();
@@ -197,7 +221,7 @@ final class AdminServer {
         if (p.equals("/icon.svg")) { asset(out, "icon.svg", "image/svg+xml"); return; }
         if (p.equals("/api/info")) { json(out, 200, info()); return; }
         if (p.equals("/api/pair") && "POST".equals(r.method)) {
-            String token = pairing.pair(body(r).optString("pin"));
+            String token = pairing.pair(body(r, MAX_PAIR_BODY).optString("pin"));
             if (token == null) json(out, 403, new JSONObject().put("error", I18n.resourceString(AdminServer.this.context, R.string.text_that_pin_doesn_t_match_the_one_on_the_tv)));
             else json(out, 200, new JSONObject().put("token", token));
             return;
@@ -300,10 +324,31 @@ final class AdminServer {
     private void upload(Req r, OutputStream out) throws Exception {
         File dir = new File(context.getCacheDir(), "uploads");
         dir.mkdirs();
+        long len = r.contentLength;
+        if (len <= 0) {
+            drain(r);
+            throw new PayloadException(400,
+                    I18n.resourceString(context, R.string.text_upload_size_required));
+        }
+        if (len > MAX_UPLOAD_BYTES) {
+            throw new PayloadException(413,
+                    I18n.resourceString(context, R.string.text_upload_too_large));
+        }
+        // Tệp multipart bị lưu 2 lần cùng lúc (body thô + phần đã tách), nên cần ~2x dung lượng.
+        if (dir.getUsableSpace() < len * 2 + MIN_FREE_RESERVE) {
+            throw new PayloadException(507,
+                    I18n.resourceString(context, R.string.text_upload_not_enough_space));
+        }
         File raw = File.createTempFile("body", ".part", dir);
+        File extracted = null;
         try {
             try (OutputStream fo = new FileOutputStream(raw)) {
-                copy(r.body, fo, r.contentLength);
+                copy(r.body, fo, len);
+            }
+            if (raw.length() != len) {
+                // Trình duyệt ngắt kết nối giữa chừng: không lưu tệp dở dang vào thư viện.
+                throw new PayloadException(400,
+                        I18n.resourceString(context, R.string.text_upload_interrupted));
             }
             String type = headerOr(r.headers, "content-type", "");
             String name = header(r, "x-file-name");
@@ -318,6 +363,7 @@ final class AdminServer {
                     return;
                 }
                 payload = mp.file;
+                extracted = mp.file;
                 if (mp.fileName != null && !mp.fileName.isEmpty()) name = mp.fileName;
                 if (mp.fields.containsKey("originalName")) name = mp.fields.get("originalName");
                 if (mp.fields.containsKey("mimeType")) mime = mp.fields.get("mimeType");
@@ -328,6 +374,7 @@ final class AdminServer {
             json(out, 201, new JSONObject().put("media", m.toJson()));
         } finally {
             raw.delete();
+            if (extracted != null && extracted.exists()) extracted.delete();
         }
     }
 
@@ -353,7 +400,7 @@ final class AdminServer {
                     int a = f.read(), b2 = f.read();
                     if (a == '-' && b2 == '-') break;          // closing delimiter
                     long hEnd = indexOf(f, "\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1), headStart);
-                    if (hEnd < 0) break;
+                    if (hEnd < 0 || hEnd - headStart > MAX_PART_HEADER) break;
                     byte[] hb = new byte[(int) (hEnd - headStart)];
                     f.seek(headStart);
                     f.readFully(hb);
@@ -490,8 +537,16 @@ final class AdminServer {
         }
     }
 
-    private static JSONObject body(Req r) throws Exception {
+    private JSONObject body(Req r) throws Exception {
+        return body(r, MAX_JSON_BODY);
+    }
+
+    private JSONObject body(Req r, long maxBytes) throws Exception {
         if (r.contentLength <= 0) return new JSONObject();
+        if (r.contentLength > maxBytes) {
+            throw new PayloadException(413,
+                    I18n.resourceString(context, R.string.text_request_body_too_large));
+        }
         ByteArrayOutputStream b = new ByteArrayOutputStream((int) Math.min(r.contentLength, 1 << 20));
         copy(r.body, b, r.contentLength);
         String s = b.toString("UTF-8").trim();
@@ -543,6 +598,8 @@ final class AdminServer {
             case 403: return "Forbidden";
             case 404: return "Not Found";
             case 409: return "Conflict";
+            case 413: return "Payload Too Large";
+            case 507: return "Insufficient Storage";
             default: return "Internal Server Error";
         }
     }
