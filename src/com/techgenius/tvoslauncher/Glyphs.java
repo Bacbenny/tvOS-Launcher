@@ -562,6 +562,20 @@ final class Glyphs {
                 c.drawRoundRect(r, 1.2f * u, 1.2f * u, p);
                 break;
             }
+            case "lock": {  // Apple-style padlock
+                float u = s / 24f;
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(Math.max(1.6f, 2.0f * u));
+                p.setStrokeCap(Paint.Cap.ROUND);
+                r.set(7.5f * u, 3.2f * u, 16.5f * u, 12.2f * u);
+                c.drawArc(r, 180f, 180f, false, p);
+                c.drawLine(7.5f * u, 7.7f * u, 7.5f * u, 10.6f * u, p);
+                c.drawLine(16.5f * u, 7.7f * u, 16.5f * u, 10.6f * u, p);
+                p.setStyle(Paint.Style.FILL);
+                r.set(5.2f * u, 10.2f * u, 18.8f * u, 20.8f * u);
+                c.drawRoundRect(r, 2.6f * u, 2.6f * u, p);
+                break;
+            }
             default:
                 break;
         }
