@@ -1762,4 +1762,10 @@
     <string name="text_upload_not_enough_space" formatted="false">"Not enough free space on the TV for this file"</string>
     <string name="text_upload_interrupted" formatted="false">"Upload was interrupted. Please try again"</string>
     <string name="text_wallpaper_max_res_unsupported">This TV does not have enough memory for full-resolution wallpapers.</string>
+    <string name="text_memory_section">Performance</string>
+    <string name="text_memory_mode">Low-memory mode</string>
+    <string name="text_memory_mode_auto_active">Auto · Active on this TV</string>
+    <string name="text_memory_mode_auto_inactive">Auto · Off on this TV</string>
+    <string name="text_memory_mode_on">On</string>
+    <string name="text_memory_mode_off">Off</string>
 </resources>
