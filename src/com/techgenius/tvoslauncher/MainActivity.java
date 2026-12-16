@@ -110,6 +110,18 @@ public class MainActivity extends Activity {
         Intent launch;
         int color;
         boolean system;
+
+        // Identity theo key: loadApps() tao lai AppEntry moi moi lan reload,
+        // nen indexOf/contains phai so sanh theo key chu khong theo dia chi.
+        @Override public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof AppEntry)) return false;
+            AppEntry x = (AppEntry) o;
+            return key != null && key.equals(x.key);
+        }
+        @Override public int hashCode() {
+            return key != null ? key.hashCode() : System.identityHashCode(this);
+        }
     }
 
     static SharedPreferences customNamePrefs(Context c) {
@@ -4210,6 +4222,7 @@ public class MainActivity extends Activity {
 
     /** Tải lại ngoài luồng chính, rồi cập nhật dữ liệu và chạy {@code after} trên luồng chính. */
     void loadAppsAsync(final Runnable after) {
+        appsLoadsInFlight.incrementAndGet();
         try {
             appsExec.execute(() -> {
                 LoadedApps r = null;
@@ -4219,13 +4232,26 @@ public class MainActivity extends Activity {
                 }
                 final LoadedApps res = r;
                 runOnUiThread(() -> {
+                    appsLoadsInFlight.decrementAndGet();
                     if (isDestroyed() || isFinishing()) return;
                     if (res != null) applyLoadedApps(res);
                     if (after != null) after.run();
                 });
             });
         } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            appsLoadsInFlight.decrementAndGet();
         }
+    }
+
+    /** Số lần tải app đang chạy; chỉ làm mới dock khi lần tải cuối cùng hoàn tất (tránh rebuild thừa). */
+    private final java.util.concurrent.atomic.AtomicInteger appsLoadsInFlight =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    /** Dock (Scenes) giữ AppEntry cũ sau khi reload; dựng lại bằng dữ liệu mới, giữ nguyên focus. */
+    private void refreshSceneDockAfterReload() {
+        if (sceneHome == null || !Scenes.isScenesLook(this)) return;
+        if (appsLoadsInFlight.get() > 0) return; // lần tải mới hơn sẽ tự làm mới
+        sceneHome.refreshDockAfterReload();
     }
 
     /** Phần nặng: truy vấn PackageManager, nạp icon/banner. Không chạm vào trạng thái của Activity. */
@@ -4587,6 +4613,7 @@ public class MainActivity extends Activity {
         }
         if (folderMode && otherApps.isEmpty()) folderMode = false;
         buildGrid();
+        refreshSceneDockAfterReload();
         shelfEntry = null;
         if (!Scenes.isScenesLook(this)) {
             focusIndex(Math.min(i, Math.max(0, shown.size() - 1)));
@@ -4599,22 +4626,27 @@ public class MainActivity extends Activity {
 
     void ensureInFirstDockRow(String key) {
         if (key == null) return;
+        // Số app hiển thị thật sự trên dock (Scenes tính theo kích thước màn hình), mặc định 10.
+        int limit = 10;
+        if (Scenes.isScenesLook(this) && sceneHome != null && sceneHome.currentMaxSingleRowApps > 0) {
+            limit = sceneHome.currentMaxSingleRowApps;
+        }
         int curIdx = -1;
         int dockPos = 0;
-        int tenthRealIdx = -1;
+        int lastVisibleRealIdx = -1;
         for (int idx = 0; idx < apps.size(); idx++) {
             AppEntry e = apps.get(idx);
             if (SETTINGS_KEY.equals(e.key) || TV_SETTINGS.equals(e.pkg)) continue;
-            if (dockPos == 9) tenthRealIdx = idx;
+            if (dockPos == limit - 1) lastVisibleRealIdx = idx;
             if (key.equals(e.key)) {
                 curIdx = idx;
-                if (dockPos < 10) return; // Already on first dock row!
+                if (dockPos < limit) return; // Already visible on the dock
             }
             dockPos++;
         }
-        if (curIdx >= 0 && tenthRealIdx >= 0 && curIdx > tenthRealIdx) {
+        if (curIdx >= 0 && lastVisibleRealIdx >= 0 && curIdx > lastVisibleRealIdx) {
             AppEntry moved = apps.remove(curIdx);
-            apps.add(tenthRealIdx, moved);
+            apps.add(lastVisibleRealIdx, moved);
             saveOrder();
         }
     }
@@ -4638,6 +4670,7 @@ public class MainActivity extends Activity {
         loadAppsAsync(() -> {
         if (folderMode && otherApps.isEmpty()) folderMode = false;
         buildGrid();
+        refreshSceneDockAfterReload();
         shelfEntry = null;
         if (!Scenes.isScenesLook(this)) {
             focusIndex(Math.min(i, Math.max(0, shown.size() - 1)));

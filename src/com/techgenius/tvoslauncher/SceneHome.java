@@ -2353,6 +2353,26 @@ final class SceneHome {
         }
     }
 
+    /**
+     * Gọi sau khi MainActivity tải lại danh sách app (bất đồng bộ): dựng lại dock bằng AppEntry mới
+     * và giữ nguyên trạng thái người dùng đang thao tác (focus, sheet "Ứng dụng khác", chế độ di chuyển).
+     */
+    void refreshDockAfterReload() {
+        if (dockBox == null || moveDockIdx >= 0) return; // đang kéo sắp xếp: không phá
+        View f = host.getCurrentFocus();
+        int focusIdx = (f == null) ? -1 : dockTiles.indexOf(f);
+        boolean sheetWasOpen = sheetLayer != null;
+        rebuildDock();
+        if (dockTiles.isEmpty()) return;
+        if (sheetWasOpen) {
+            // Nội dung sheet được dựng từ danh sách cũ: mở lại để hiển thị dữ liệu mới.
+            closeSheetImmediate();
+            showOtherAppsSheet(dockTiles.get(Math.min(focusedDockIdx, dockTiles.size() - 1)));
+        } else if (focusIdx >= 0) {
+            focusDock(focusIdx);
+        }
+    }
+
     private View buildDockTile(MainActivity.AppEntry a, int index, int size, float scale) {
         FrameLayout tile = new FrameLayout(host);
         tile.setFocusable(true);
@@ -2632,14 +2652,9 @@ final class SceneHome {
             }
         }
 
+        // setOtherApp chay bat dong bo; vi tri trong dock do ensureInFirstDockRow()
+        // trong callback reload xu ly, va callback do se rebuildDock().
         host.setOtherApp(targetApp, false);
-        int idx = host.apps.indexOf(targetApp);
-        if (idx >= 0 && idx >= maxAllowed) {
-            host.apps.remove(idx);
-            int insertAt = Math.max(0, Math.min(maxAllowed - 1, host.apps.size()));
-            host.apps.add(insertAt, targetApp);
-            host.saveOrder();
-        }
         return true;
     }
 
