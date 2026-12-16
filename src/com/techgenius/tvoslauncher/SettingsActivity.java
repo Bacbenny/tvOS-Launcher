@@ -1848,6 +1848,12 @@ public class SettingsActivity extends Activity {
         row(I18n.resourceString(SettingsActivity.this, R.string.text_default_home_screen_57e442),
                 () -> Perms.isDefaultHome(this) ? I18n.resourceString(SettingsActivity.this, R.string.text_active_60b543) : I18n.resourceString(SettingsActivity.this, R.string.text_set_as_default),
                 () -> Perms.requestDefaultHome(this));
+        row(I18n.resourceString(SettingsActivity.this, R.string.text_memory_mode),
+                () -> MemoryMode.label(this),
+                () -> {
+                    MemoryMode.cycle(this);
+                    MainActivity.applyMemoryMode(this);
+                });
         row(I18n.resourceString(SettingsActivity.this, R.string.text_continue_watching_dnd_permission),
                 () -> Perms.hasListener(this) ? I18n.resourceString(SettingsActivity.this, R.string.text_allowed)
                         : Perms.listenerSupported(this) ? I18n.resourceString(SettingsActivity.this, R.string.text_allow) : I18n.resourceString(SettingsActivity.this, R.string.text_not_on_this_tv),
