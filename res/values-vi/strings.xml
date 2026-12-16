@@ -1740,4 +1740,10 @@
     <string name="text_upload_not_enough_space" formatted="false">"TV không đủ dung lượng trống cho tệp này"</string>
     <string name="text_upload_interrupted" formatted="false">"Quá trình tải lên bị gián đoạn. Vui lòng thử lại"</string>
     <string name="text_wallpaper_max_res_unsupported">TV này không đủ bộ nhớ để dùng hình nền độ phân giải gốc.</string>
+    <string name="text_memory_section">Hiệu năng</string>
+    <string name="text_memory_mode">Chế độ tiết kiệm RAM</string>
+    <string name="text_memory_mode_auto_active">Tự động · Đang bật trên TV này</string>
+    <string name="text_memory_mode_auto_inactive">Tự động · Đang tắt trên TV này</string>
+    <string name="text_memory_mode_on">Bật</string>
+    <string name="text_memory_mode_off">Tắt</string>
 </resources>
