@@ -252,6 +252,33 @@ public class MainActivity extends Activity {
 
     static volatile Boolean sLowRam1Gb;
 
+    /** Áp dụng chế độ tiết kiệm bộ nhớ (Tự động/Bật/Tắt) cho hiệu ứng kính và các bộ đệm. */
+    static void applyMemoryMode(Context c) {
+        MemoryMode.refresh(c);
+        LiquidGlass.lowRamMode = isLowRam1Gb(c) || MemoryMode.low;
+    }
+
+    private final Runnable memoryGcRun = new Runnable() {
+        @Override public void run() {
+            if (resumed) return; // đang hiện trên màn hình: không dọn rác để tránh giật
+            try {
+                io.execute(() -> {
+                    try {
+                        System.gc();
+                    } catch (Throwable ignored) {
+                    }
+                });
+            } catch (Throwable ignored) {
+            }
+        }
+    };
+
+    /** Chế độ tiết kiệm: sau khi bỏ tham chiếu ảnh lớn, nhờ GC trả RAM sớm cho app khác. */
+    private void scheduleMemoryGc() {
+        handler.removeCallbacks(memoryGcRun);
+        handler.postDelayed(memoryGcRun, 1500L);
+    }
+
     static boolean isLowRam1Gb(Context c) {
         if (sLowRam1Gb != null) return sLowRam1Gb;
         boolean low = false;
@@ -279,7 +306,7 @@ public class MainActivity extends Activity {
             prev.finish();
         }
         activeInstance = this;
-        LiquidGlass.lowRamMode = isLowRam1Gb(this);
+        applyMemoryMode(this);
         // The wallpaper/artwork always covers the screen: skip the window's own full-screen fill
         // (this Mali-450 GPU is fill-rate bound, so every hidden full-screen layer costs frames).
         getWindow().setBackgroundDrawable(null);
@@ -676,6 +703,13 @@ public class MainActivity extends Activity {
             LiquidGlass.clearBakedCaches();
             SettingsActivity.clearPrewarmCache();
             CustomMedia.clearTransientCaches();
+            if (MemoryMode.low) scheduleMemoryGc();
+        } else if (MemoryMode.low && level >= TRIM_MEMORY_RUNNING_LOW) {
+            // Hệ thống sắp thiếu RAM khi launcher đang hiện: bỏ các bộ đệm không nằm trên màn hình.
+            SettingsActivity.clearPrewarmCache();
+            RecentAppsOverlay.clearCaches();
+            CustomMedia.clearTransientCaches();
+            scheduleMemoryGc();
         }
         if (level >= TRIM_MEMORY_BACKGROUND && !resumed && sceneHome != null) {
             sceneHome.sceneView.releaseCache();

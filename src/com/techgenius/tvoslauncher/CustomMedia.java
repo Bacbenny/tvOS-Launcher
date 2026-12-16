@@ -768,7 +768,7 @@ public final class CustomMedia {
      * từ 256 MB trở lên, máy không phải low-RAM và chưa từng gặp OutOfMemoryError trong phiên này.
      */
     public static boolean isMaxResolutionSupported(Context c) {
-        if (maxResOomHit) return false;
+        if (maxResOomHit || MemoryMode.low) return false;
         Boolean cached = maxResSupportedCache;
         if (cached == null) {
             boolean ok = true;
@@ -2249,7 +2249,7 @@ public final class CustomMedia {
             BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
             boolean maxRes = isMaxResolutionWallpaperEnabled(c);
-            int[] maxDim = maxRes ? getPreferredWallpaperBounds(c) : new int[]{2560, 1440};
+            int[] maxDim = maxRes ? getPreferredWallpaperBounds(c) : (MemoryMode.low ? new int[]{1920, 1080} : new int[]{2560, 1440});
             int sample = 1;
             if (maxRes) {
                 while (bounds.outWidth / (sample * 2) >= maxDim[0]
@@ -2266,7 +2266,7 @@ public final class CustomMedia {
             }
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inSampleSize = sample;
-            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            opts.inPreferredConfig = MemoryMode.low ? Bitmap.Config.RGB_565 : Bitmap.Config.ARGB_8888;
             return BitmapFactory.decodeByteArray(data, 0, data.length, opts);
         } catch (OutOfMemoryError oom) {
             throw oom; // để lớp bọc ngoài tắt Max Resolution rồi thử lại

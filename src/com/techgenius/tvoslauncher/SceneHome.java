@@ -132,7 +132,7 @@ final class SceneHome {
         return NetTvWidget.PKG.equals(pkg) ? MAX_SHELF_ITEMS_LONG : MAX_SHELF_ITEMS;
     }
     private final Map<String, List<WatchCardData>> pkgWatchCache = new java.util.concurrent.ConcurrentHashMap<>();
-    private final android.util.LruCache<String, Bitmap> shelfThumbs = new android.util.LruCache<>(32);
+    private final android.util.LruCache<String, Bitmap> shelfThumbs = new android.util.LruCache<>(MemoryMode.low ? 12 : 32);
     private View activeShelfTile;
     private String activeShelfPkg;
     private int shelfLoadGen = 0;

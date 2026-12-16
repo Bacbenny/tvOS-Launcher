@@ -141,7 +141,7 @@ final class SearchPanel {
         }
     };
     /** Decoded posters and logos, capped at 1/12 of the heap (the 1 GB TV gets ~16 MB). */
-    final LruCache<String, Bitmap> bitmaps = new LruCache<String, Bitmap>((int) (Runtime.getRuntime().maxMemory() / 12)) {
+    final LruCache<String, Bitmap> bitmaps = new LruCache<String, Bitmap>((int) (Runtime.getRuntime().maxMemory() / (MemoryMode.low ? 32 : 12))) {
         @Override protected int sizeOf(String k, Bitmap b) {
             return b.getByteCount();
         }
