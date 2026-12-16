@@ -168,6 +168,14 @@
             android:screenOrientation="landscape"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density" />
+        <!-- HDMI / AV viewer used when the TV firmware has no app that handles the pass-through input intent. -->
+        <activity
+            android:name=".HdmiInputActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:screenOrientation="landscape"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density" />
         <!-- Search overlay: floats transparently over any running app when opened from Quick Settings or Button Mapper. -->
         <activity
             android:name=".SearchOverlayActivity"
