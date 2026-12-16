@@ -384,6 +384,18 @@ final class Inputs {
                     }
                 } catch (Exception ignored) {
                 }
+                // Last resort for firmwares with no app that handles the pass-through intent (e.g. the
+                // Xiaomi MiTV-ASTP0): show the input ourselves through the TV Input Framework.
+                if (in.passthrough && in.id != null && !in.id.isEmpty()) {
+                    try {
+                        c.startActivity(new Intent(c, HdmiInputActivity.class)
+                                .putExtra(HdmiInputActivity.EXTRA_INPUT_ID, in.id)
+                                .putExtra(HdmiInputActivity.EXTRA_LABEL, in.label)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                        return true;
+                    } catch (Exception ignored) {
+                    }
+                }
                 return false;
             }
         }
