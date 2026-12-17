@@ -1332,10 +1332,29 @@ final class LocalAdb {
         }, "local-adb").start();
     }
 
+    /** TV Xiaomi nội địa: có launcher gốc com.mitv.tvhome (kể cả khi đã bị tắt). */
+    private static boolean isMiTvChina(Context c) {
+        try {
+            c.getPackageManager().getApplicationInfo("com.mitv.tvhome", 0);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     static void setDefaultLauncherViaAdb(Context c, Callback cb) {
         new Thread(() -> {
             String pkg = c.getPackageName();
             List<String> cmds = new ArrayList<>();
+            // TV Xiaomi nội địa: đánh dấu Setup đã xong trước khi đổi Home.
+            boolean miChina = isMiTvChina(c);
+            if (miChina) {
+                cmds.add("settings put global device_provisioned 1");
+                cmds.add("settings put secure user_setup_complete 1");
+                cmds.add("settings put secure tv_user_setup_complete 1");
+                cmds.add("pm clear-preferred-activities com.android.tv.settings");
+                cmds.add("pm clear-preferred-activities com.android.settings");
+            }
             // Remove stock home role holders first (fixes Android 11 TVs where add-role-holder fails if stock holds it)
             for (String stockPkg : Perms.getStockTvHomePackages()) {
                 cmds.add("cmd role remove-role-holder --user 0 android.app.role.HOME " + stockPkg + " 2>/dev/null");
@@ -1347,6 +1366,25 @@ final class LocalAdb {
             cmds.add("cmd package set-home-activity " + pkg + "/" + MainActivity.class.getName() + " 2>/dev/null");
             cmds.add("pm set-home-activity --user 0 " + pkg + "/" + MainActivity.class.getName() + " 2>/dev/null");
             cmds.add("pm set-home-activity " + pkg + "/" + MainActivity.class.getName() + " 2>/dev/null");
+
+            // Chỉ tắt FallbackHome sau khi đã đặt launcher này làm Home.
+            if (miChina) {
+                cmds.add("pm disable-user --user 0 com.mitv.tvhome");
+                cmds.add("am force-stop com.android.tv.settings");
+                cmds.add("pm disable-user --user 0 com.android.tv.settings/.system.FallbackHome");
+                cmds.add("pm disable-user --user 0 com.android.settings/.FallbackHome");
+                cmds.add("settings put global disable_back_home_whitelist disable");
+                cmds.add("dumpsys deviceidle whitelist +" + pkg);
+                cmds.add("appops set " + pkg + " RUN_IN_BACKGROUND allow");
+                // Bật Trợ năng cho launcher, giữ nguyên các dịch vụ khác đang dùng.
+                String acc = Settings.Secure.getString(c.getContentResolver(), "enabled_accessibility_services");
+                cmds.add("settings put secure enabled_accessibility_services '"
+                        + buildCleanAccessibilityServicesList(c, acc) + "'");
+                cmds.add("settings put secure accessibility_enabled 1");
+                // Đặt Home lại lần hai, khi Mi Home và FallbackHome đã tắt.
+                cmds.add("cmd package set-home-activity --user 0 " + pkg + "/.MainActivity");
+                cmds.add("am start -a android.intent.action.MAIN -c android.intent.category.HOME");
+            }
 
             String[] hosts = {"127.0.0.1", localLanIp()};
             Exception lastErr = null;
@@ -1455,6 +1493,12 @@ final class LocalAdb {
         // 4. Also run non-destructive ADB cleanup commands if ADB port is open (NO `pm revoke` so Android 9 never kills the app!)
         new Thread(() -> {
             List<String> cmds = new ArrayList<>();
+            // Khôi phục Home gốc trước khi gỡ vai trò Home của launcher này.
+            if (isMiTvChina(appCtx)) {
+                cmds.add("pm enable com.android.tv.settings/.system.FallbackHome");
+                cmds.add("pm enable com.android.settings/.FallbackHome");
+                cmds.add("pm enable com.mitv.tvhome");
+            }
             cmds.add("settings put secure enabled_accessibility_services '" + cleanAccStr + "'");
             if (cleanAccStr.isEmpty()) {
                 cmds.add("settings put secure accessibility_enabled 0");

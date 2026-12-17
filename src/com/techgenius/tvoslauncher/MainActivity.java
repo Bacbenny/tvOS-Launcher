@@ -1470,6 +1470,27 @@ public class MainActivity extends Activity {
         }
         wallPrefetch = null;
         if (wp == null) wp = makeWallpaper(style);
+        applyWallpaper(wp);
+    }
+
+    private int wallGen;
+
+    /** Đổi hình nền định kỳ: giải mã ảnh ở luồng nền để không giật. */
+    private void refreshWallpaperAsync() {
+        final String style = wallStyle;
+        final int gen = wallGen;
+        io.execute(() -> {
+            final Bitmap wp = makeWallpaper(style);
+            handler.post(() -> {
+                if (isDestroyed() || gen != wallGen || !style.equals(wallStyle)
+                        || Scenes.isScenesLook(this)) return;
+                applyWallpaper(wp);
+            });
+        });
+    }
+
+    private void applyWallpaper(Bitmap wp) {
+        wallGen++;
         wallView.setImageBitmap(wp);
         if (sceneHome != null) {
             sceneHome.sceneView.setClassicWallpaperBitmap(wp);
@@ -5760,14 +5781,14 @@ public class MainActivity extends Activity {
                 if (CustomMedia.isCustomWallpaperEnabled(MainActivity.this, CustomMedia.SCOPE_CLASSIC)) {
                     int cm = CustomMedia.getCustomWallpaperSubMode(MainActivity.this, CustomMedia.SCOPE_CLASSIC);
                     if (cm == CustomMedia.CUSTOM_MODE_FOLDER_SHUFFLE) {
-                        setWallpaper(wallStyle);
+                        refreshWallpaperAsync();
                     } else if (cm == CustomMedia.CUSTOM_MODE_REDDIT
                             && CustomMedia.isRedditChangeDue(MainActivity.this, CustomMedia.SCOPE_CLASSIC)) {
                         CustomMedia.fetchNextRedditWallpaperAsync(MainActivity.this, CustomMedia.SCOPE_CLASSIC,
                                 () -> setWallpaper(wallStyle));
                     }
                 } else if (FOLDER_SHUFFLE_WALL_KEY.equals(wallStyle)) {
-                    setWallpaper(wallStyle);
+                    refreshWallpaperAsync();
                 }
             }
             if (tickCount % 15 == 0) AirPlayGuard.check(MainActivity.this, false);

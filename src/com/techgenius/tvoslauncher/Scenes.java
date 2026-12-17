@@ -1401,7 +1401,7 @@ public final class Scenes {
             handler.removeCallbacks(rotateTick);
             if (fadeAnim != null) fadeAnim.cancel();
             if (nextFrameBmp != null && !nextFrameBmp.isRecycled()) {
-                nextFrameBmp.recycle();
+                Ui.recycleLater(nextFrameBmp);
             }
             nextFrameBmp = null;
             nextFrameKey = null;
@@ -1489,7 +1489,7 @@ public final class Scenes {
                     prevId = currentId;
                     currentId = targetId;
                     if (nextFrameBmp != null && !nextFrameBmp.isRecycled()) {
-                        nextFrameBmp.recycle();
+                        Ui.recycleLater(nextFrameBmp);
                     }
                     nextFrameBmp = rendered;
                     nextFrameKey = targetKey;
@@ -1515,7 +1515,7 @@ public final class Scenes {
                         crossfade = (Float) a.getAnimatedValue();
                         if (crossfade >= 1f) {
                             if (cachedFrameBmp != null && !cachedFrameBmp.isRecycled()) {
-                                cachedFrameBmp.recycle();
+                                Ui.recycleLater(cachedFrameBmp);
                             }
                             cachedFrameBmp = nextFrameBmp;
                             cachedFrameKey = nextFrameKey;
@@ -1927,7 +1927,7 @@ public final class Scenes {
                         if (cachedFrameBmp == null || cachedFrameBmp.isRecycled()
                                 || cachedFrameBmp.getWidth() != fw || cachedFrameBmp.getHeight() != fh
                                 || cachedFrameBmp.getConfig() != cfg) {
-                            if (cachedFrameBmp != null && !cachedFrameBmp.isRecycled()) cachedFrameBmp.recycle();
+                            if (cachedFrameBmp != null && !cachedFrameBmp.isRecycled()) Ui.recycleLater(cachedFrameBmp);
                             cachedFrameBmp = null;
                             cachedFrameBmp = Bitmap.createBitmap(fw, fh, cfg);
                         } else if (cfg == Bitmap.Config.ARGB_8888) {
@@ -1950,7 +1950,16 @@ public final class Scenes {
             }
         }
 
+        private final Object drawLock = new Object();
+
+        /** Paint/Rect dùng chung: không cho luồng nền và luồng chính vẽ cùng lúc. */
         private void drawScene(Canvas canvas, LoadedScene ls, int w, int h, float alpha) {
+            synchronized (drawLock) {
+                drawSceneLocked(canvas, ls, w, h, alpha);
+            }
+        }
+
+        private void drawSceneLocked(Canvas canvas, LoadedScene ls, int w, int h, float alpha) {
             if (ls.bg == null) return;
             int alphaInt = Math.round(255 * Math.max(0f, Math.min(1f, alpha)));
             boolean layerSave = alphaInt < 255;
