@@ -456,6 +456,7 @@ public final class CleanYourTv {
                             .setCancelable(false)
                             .create();
                     delProgress.show();
+                    Ui.escapeHatch(delProgress);
 
                     new Thread(() -> {
                         try {
@@ -544,6 +545,7 @@ public final class CleanYourTv {
                 .setCancelable(false)
                 .create();
         progress.show();
+        Ui.escapeHatch(progress);
 
         new Thread(() -> {
             boolean ok = false;
@@ -1645,6 +1647,7 @@ public final class CleanYourTv {
                 .setCancelable(false)
                 .create();
         progress.show();
+        Ui.escapeHatch(progress);
 
         new Thread(() -> {
             Set<String> installed = fetchInstalledPackages(activity, null, null);
@@ -2277,6 +2280,7 @@ public final class CleanYourTv {
                 .setCancelable(false)
                 .create();
         progress.show();
+        Ui.escapeHatch(progress);
 
         new Thread(() -> {
             List<String> cmds = new ArrayList<>();
@@ -2424,6 +2428,7 @@ public final class CleanYourTv {
                 .setCancelable(false)
                 .create();
         loading.show();
+        Ui.escapeHatch(loading);
 
         new Thread(() -> {
             Set<String> enabledPkgs = new HashSet<>();
@@ -2709,6 +2714,7 @@ public final class CleanYourTv {
                 .setCancelable(false)
                 .create();
         progress.show();
+        Ui.escapeHatch(progress);
 
         new Thread(() -> {
             List<String> commands = new ArrayList<>(safePkgs.size() + 2);
@@ -2881,6 +2887,7 @@ public final class CleanYourTv {
                 .setCancelable(false)
                 .create();
         progress.show();
+        Ui.escapeHatch(progress);
 
         new Thread(() -> {
             Set<String> installed = fetchInstalledPackages(activity, null, null);

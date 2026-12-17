@@ -754,6 +754,12 @@ public final class AppUpdater {
                         }
                         fos.flush();
                     }
+                    // Mạng chập chờn có thể làm file bị cắt cụt: so với Content-Length (bỏ qua khi nén gzip/chunked).
+                    int expectedLen = conn.getContentLength();
+                    if (expectedLen > 0 && conn.getContentEncoding() == null && partFile.length() != expectedLen) {
+                        try { partFile.delete(); } catch (Throwable ignored) {}
+                        throw new Exception("Downloaded APK incomplete");
+                    }
                     if (!partFile.exists() || partFile.length() < 10_000) {
                         try { partFile.delete(); } catch (Throwable ignored) {}
                         throw new Exception("Downloaded APK invalid");

@@ -1198,10 +1198,7 @@ public final class Scenes {
             }
 
             void recycle() {
-                if (ownsBg && bg != null && !bg.isRecycled()) bg.recycle();
-                if (ownsFg && fg != null && !fg.isRecycled()) fg.recycle();
-                if (glassBaked != null && !glassBaked.isRecycled()) glassBaked.recycle();
-                if (glassWetBaked != null && !glassWetBaked.isRecycled()) glassWetBaked.recycle();
+                Ui.recycleLater(ownsBg ? bg : null, ownsFg ? fg : null, glassBaked, glassWetBaked);
                 bg = null;
                 fg = null;
                 glassBaked = null;
@@ -1368,14 +1365,10 @@ public final class Scenes {
                 if (ls != null) ls.recycle();
             }
             cache.clear();
-            if (cachedFrameBmp != null && !cachedFrameBmp.isRecycled()) {
-                cachedFrameBmp.recycle();
-            }
+            if (cachedFrameBmp != null) Ui.recycleLater(cachedFrameBmp);
             cachedFrameBmp = null;
             cachedFrameKey = null;
-            if (nextFrameBmp != null && !nextFrameBmp.isRecycled()) {
-                nextFrameBmp.recycle();
-            }
+            if (nextFrameBmp != null) Ui.recycleLater(nextFrameBmp);
             nextFrameBmp = null;
             nextFrameKey = null;
             lastNotifiedBg = null;

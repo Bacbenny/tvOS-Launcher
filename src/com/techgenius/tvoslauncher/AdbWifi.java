@@ -1681,6 +1681,7 @@ final class AdbWifi {
                             .setCancelable(false)
                             .create();
                     prog.show();
+                    Ui.escapeHatch(prog);
                     pairAsync(c, h.isEmpty() ? "127.0.0.1" : h, pairPort, code, (ok, detail) -> {
                         if (activity.isFinishing()) return;
                         try { prog.dismiss(); } catch (Throwable ignored) { }
@@ -1734,6 +1735,7 @@ final class AdbWifi {
                 .setCancelable(false)
                 .create();
         prog.show();
+        Ui.escapeHatch(prog);
         LocalAdb.grantAllPermissions(c, false, (ok, msg) -> MAIN.post(() -> {
             if (activity.isFinishing()) return;
             try { prog.dismiss(); } catch (Throwable ignored) { }

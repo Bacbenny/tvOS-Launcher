@@ -1077,6 +1077,7 @@ public class SetupActivity extends Activity {
                 .setCancelable(false)
                 .create();
         progress.show();
+        Ui.escapeHatch(progress);
         LocalAdb.setDefaultLauncherViaAdb(this, (success, msg) -> runOnUiThread(() -> {
             if (isFinishing()) return;
             try {
@@ -1113,6 +1114,7 @@ public class SetupActivity extends Activity {
                                 .setCancelable(false)
                                 .create();
                         progress.show();
+                        Ui.escapeHatch(progress);
                         LocalAdb.enableAdbPort(this, (success, msg) -> runOnUiThread(() -> {
                             if (isFinishing()) return;
                             try {
@@ -1166,6 +1168,7 @@ public class SetupActivity extends Activity {
                 .setCancelable(false)
                 .create();
         progress.show();
+        Ui.escapeHatch(progress);
 
         LocalAdb.grantAllPermissions(this, closeAfter, (success, msg) -> runOnUiThread(() -> {
             if (isFinishing()) return;

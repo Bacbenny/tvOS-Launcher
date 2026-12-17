@@ -2258,6 +2258,8 @@ final class LocalAdb {
         int len = hdr.getInt();
         hdr.getInt(); // checksum
         hdr.getInt(); // magic
+        // Endpoint tìm thấy qua mDNS trên LAN có thể gửi độ dài rác: chặn OOM / NegativeArraySize.
+        if (len < 0 || len > (1 << 20)) throw new java.io.IOException("ADB payload length out of range: " + len);
         if (len > 0) {
             p.data = new byte[len];
             in.readFully(p.data);

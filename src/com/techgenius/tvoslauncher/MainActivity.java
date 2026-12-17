@@ -362,9 +362,15 @@ public class MainActivity extends Activity {
         }
         buildChrome();
         try {
-            appsTask.get();
-        } catch (Exception e) {
-            loadApps();
+            appsTask.get(8, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (Throwable e) {
+            // Quét app lỗi/quá lâu: KHÔNG quét lại đồng bộ trên main thread (Launcher là HOME, crash = vòng lặp
+            // crash). Hủy tác vụ cũ, dựng giao diện rỗng rồi nạp lại ở luồng nền.
+            try { appsTask.cancel(true); } catch (Throwable ignored) { }
+            loadAppsAsync(() -> {
+                if (!Scenes.isScenesLook(this)) buildGrid();
+                if (sceneHome != null) sceneHome.rebuildDock();
+            });
         }
         if (!Scenes.isScenesLook(this)) {
             buildGrid();
@@ -422,12 +428,13 @@ public class MainActivity extends Activity {
             return;
         }
         // adb perf probe: --es perf weather|status|hero|dockglass|shadows hides one layer to measure its GPU cost.
-        String perf = intent.getStringExtra("perf");
+        boolean debuggableBuild = (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        String perf = debuggableBuild ? intent.getStringExtra("perf") : null;
         if (perf != null) {
             switch (perf) {
-                case "weather": weatherCard.setVisibility(View.GONE); break;
-                case "status": clockBox.setVisibility(View.GONE); break;
-                case "hero": heroFront.setVisibility(View.GONE); heroBack.setVisibility(View.GONE); break;
+                case "weather": if (weatherCard != null) weatherCard.setVisibility(View.GONE); break;
+                case "status": if (clockBox != null) clockBox.setVisibility(View.GONE); break;
+                case "hero": if (heroFront != null) heroFront.setVisibility(View.GONE); if (heroBack != null) heroBack.setVisibility(View.GONE); break;
                 case "dockglass": if (dockRow != null) dockRow.setBackground(null); break;
                 case "shadows": for (View t : tiles) t.setElevation(0); break;
                 default: recreate(); break;
@@ -686,6 +693,7 @@ public class MainActivity extends Activity {
         handler.removeCallbacks(weatherTick);
         handler.removeCallbacks(idleRunnable);
         handler.removeCallbacks(lockIdleRunnable);
+        handler.removeCallbacks(launchDimFailsafe);
         if (idle) exitIdle();
     }
 
@@ -734,7 +742,8 @@ public class MainActivity extends Activity {
         AllAppsOverlay.dismiss();
         PinLock.dismissActive();
         if (activeInstance == this) activeInstance = null;
-        if (pkgReceiver != null) unregisterReceiver(pkgReceiver);
+        try { if (pkgReceiver != null) unregisterReceiver(pkgReceiver); } catch (IllegalArgumentException ignored) { }
+        pkgReceiver = null;
         if (netCallback != null) {
             try {
                 getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(netCallback);
@@ -742,8 +751,12 @@ public class MainActivity extends Activity {
                 // already unregistered
             }
         }
-        if (wakeReceiver != null) unregisterReceiver(wakeReceiver);
+        try { if (wakeReceiver != null) unregisterReceiver(wakeReceiver); } catch (IllegalArgumentException ignored) { }
+        wakeReceiver = null;
         handler.removeCallbacksAndMessages(null);
+        // Tránh giữ Activity cũ qua static View khi recreate() lúc overlay đang mở.
+        try { RecentAppsOverlay.dismissIfHostedInActivity(); } catch (Throwable ignored) { }
+        try { HomeDashboard.dismissActiveDialog(); } catch (Throwable ignored) { }
         stopSway(null);
         io.shutdownNow();
         appsExec.shutdownNow();
@@ -1444,9 +1457,10 @@ public class MainActivity extends Activity {
         Bitmap wp = null;
         if (wallPrefetch != null && style.equals(wallPrefetchStyle)) {
             try {
-                wp = wallPrefetch.get();
+                wp = wallPrefetch.get(6, java.util.concurrent.TimeUnit.SECONDS);
             } catch (Exception ignored) {
                 // generate below
+                try { wallPrefetch.cancel(false); } catch (Throwable ignored2) { }
             }
         }
         wallPrefetch = null;
@@ -3515,10 +3529,15 @@ public class MainActivity extends Activity {
             if (i == null) i = getPackageManager().getLaunchIntentForPackage(it.pkg);
             if (i != null) {
                 showLaunchDim();
-                Suggestions.start(this, i);
-                overridePendingTransition(R.anim.app_open_enter, R.anim.app_open_exit);
-                final String pkg = it.pkg;
-                io.execute(() -> noteLaunched(pkg));
+                if (Suggestions.start(this, i)) {
+                    overridePendingTransition(R.anim.app_open_enter, R.anim.app_open_exit);
+                    final String pkg = it.pkg;
+                    io.execute(() -> noteLaunched(pkg));
+                    scheduleLaunchDimFailsafe();
+                } else {
+                    clearLaunchDim();
+                    restoreAfterFailedLaunch();
+                }
             }
         });
     }
@@ -3598,6 +3617,28 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Nếu sau khi mở app mà Launcher vẫn đang hiện (app không lên được), gỡ lớp dim và chạy lại timer. */
+    private final Runnable launchDimFailsafe = () -> {
+        if (resumed && launchDimView != null && launchDimView.getVisibility() == View.VISIBLE) {
+            clearLaunchDim();
+            restoreAfterFailedLaunch();
+        }
+    };
+
+    void scheduleLaunchDimFailsafe() {
+        handler.removeCallbacks(launchDimFailsafe);
+        handler.postDelayed(launchDimFailsafe, 3000L);
+    }
+
+    void restoreAfterFailedLaunch() {
+        try {
+            if (sceneHome != null && Scenes.isScenesLook(this)) sceneHome.sceneView.start();
+            handler.removeCallbacks(weatherTick);
+            handler.post(weatherTick);
+            resetIdle();
+        } catch (Throwable ignored) { }
+    }
+
     void clearLaunchDim() {
         if (launchDimView != null) {
             launchDimView.animate().cancel();
@@ -3610,11 +3651,12 @@ public class MainActivity extends Activity {
      * Launches the selected app with a fast 60fps zoom-out + screen dim transition.
      */
     void launchAnimated(View tile, AppEntry a) {
+        if (a == null) return;
         if (INPUTS_KEY.equals(a.key)) {
             ControlPanelOverlay.openInputs(this, () -> showInputs(tile));
             return;
         }
-        if (a == null || a.launch == null) return;
+        if (a.launch == null) return;
         PinLock.guardAppLaunch(this, a.pkg, a.label, () -> performLaunchAnimated(tile, a));
     }
 
@@ -3627,9 +3669,10 @@ public class MainActivity extends Activity {
             final String pkg = a.pkg;
             lastLaunchedPkg = pkg;
             io.execute(() -> noteLaunched(pkg));
-        } catch (ActivityNotFoundException | SecurityException e) {
+            scheduleLaunchDimFailsafe();
+        } catch (RuntimeException e) {
             clearLaunchDim();
-            if (Scenes.isScenesLook(this) && sceneHome != null) sceneHome.sceneView.start();
+            restoreAfterFailedLaunch();
             toast(I18n.resourceString(this, R.string.message_cannot_open_app, a.label));
         }
     }
@@ -5292,7 +5335,13 @@ public class MainActivity extends Activity {
     void updateNet() {
         if (netIcon == null) return;
         android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
-        android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
+        android.net.NetworkCapabilities nc = null;
+        try {
+            if (cm != null) {
+                android.net.Network an = cm.getActiveNetwork();
+                if (an != null) nc = cm.getNetworkCapabilities(an);
+            }
+        } catch (RuntimeException ignored) { }
         int state = nc == null ? 0
                 : nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) ? 2 : 1;
         boolean eth = nc != null && nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET);

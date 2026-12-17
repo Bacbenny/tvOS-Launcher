@@ -1586,6 +1586,22 @@ public final class CustomMedia {
         return listFolderImages(dir).size();
     }
 
+    /** Đếm nhanh chỉ theo tên file trực tiếp (tối đa 99): dùng cho huy hiệu khi duyệt, tránh ANR trên USB chậm. */
+    public static int countImagesInFolderQuick(File dir) {
+        if (dir == null) return 0;
+        try {
+            String[] names = dir.list();
+            if (names == null) return 0;
+            int n = 0;
+            for (String nm : names) {
+                if (nm != null && !nm.startsWith(".") && matchesImageExtension(nm, false) && ++n >= 99) break;
+            }
+            return n;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
     public static boolean isFolderImageDisabled(Context c, String scope, String absPath) {
         if (c == null || scope == null || absPath == null) return false;
         java.util.Set<String> set = prefs(c).getStringSet("disabled_folder_imgs_" + scope, null);
@@ -2901,7 +2917,7 @@ public final class CustomMedia {
                 }
                 Collections.sort(dirs, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
                 for (File d : dirs) {
-                    int subCount = countImagesInFolder(d);
+                    int subCount = countImagesInFolderQuick(d);
                     String badge = subCount > 0
                             ? "  (" + subCount + " " + I18n.resourceString(activity, R.string.text_images) + ")"
                             : "";

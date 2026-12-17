@@ -1426,6 +1426,9 @@ public class PowerService extends AccessibilityService {
     private String lastRecordedFgPkg;
     private long lastRecordedFgAt;
     private long lastMediaPollAt;
+    private static final java.util.concurrent.ExecutorService RECENT_EXEC =
+            Ui.newIdlePool(1, 15L, "recent-rec");
+
     private final Runnable mediaPollRun = new Runnable() {
         @Override public void run() {
             lastMediaPollAt = SystemClock.elapsedRealtime();
@@ -1464,8 +1467,12 @@ public class PowerService extends AccessibilityService {
                 if (!fgPkg.equals(lastRecordedFgPkg) || nowEv - lastRecordedFgAt > 5000L) {
                     lastRecordedFgPkg = fgPkg;
                     lastRecordedFgAt = nowEv;
+                    final Context recCtx = getApplicationContext();
+                    final String recPkg = fgPkg;
                     try {
-                        RecentAppsOverlay.recordAppUsed(this, fgPkg);
+                        RECENT_EXEC.execute(() -> {
+                            try { RecentAppsOverlay.recordAppUsed(recCtx, recPkg); } catch (Throwable ignored) { }
+                        });
                     } catch (Throwable ignored) {
                     }
                 }

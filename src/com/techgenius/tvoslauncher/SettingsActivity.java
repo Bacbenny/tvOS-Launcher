@@ -2279,6 +2279,7 @@ public class SettingsActivity extends Activity {
                                             .setCancelable(false)
                                             .create();
                                     progress.show();
+                                    Ui.escapeHatch(progress);
                                     LocalAdb.setAdbMode(this, LocalAdb.ADB_MODE_PERSISTENT);
                                     LocalAdb.enableAdbPort(this, (success, msg) -> runOnUiThread(() -> {
                                         if (isFinishing()) return;
@@ -2340,6 +2341,7 @@ public class SettingsActivity extends Activity {
                     .setCancelable(false)
                     .create();
             progress.show();
+            Ui.escapeHatch(progress);
             LocalAdb.enableAdbPort(this, (success, msg) -> runOnUiThread(() -> {
                 if (isFinishing()) return;
                 try {
@@ -2383,6 +2385,7 @@ public class SettingsActivity extends Activity {
                             .setCancelable(false)
                             .create();
                     progress.show();
+                    Ui.escapeHatch(progress);
                     LocalAdb.closeAdbPort(this, (success, msg) -> runOnUiThread(() -> {
                         if (isFinishing()) return;
                         try {
@@ -2436,6 +2439,7 @@ public class SettingsActivity extends Activity {
                 .setCancelable(false)
                 .create();
         progress.show();
+        Ui.escapeHatch(progress);
 
         LocalAdb.grantAllPermissions(this, (success, msg) -> runOnUiThread(() -> {
             if (isFinishing()) return;
@@ -2477,6 +2481,7 @@ public class SettingsActivity extends Activity {
                             .setCancelable(false)
                             .create();
                     progress.show();
+                    Ui.escapeHatch(progress);
                     LocalAdb.revokeAllPermissions(this, (success, msg) -> runOnUiThread(() -> {
                         if (isFinishing()) return;
                         try {
@@ -2526,6 +2531,7 @@ public class SettingsActivity extends Activity {
                 .setCancelable(false)
                 .create();
         progress.show();
+        Ui.escapeHatch(progress);
         LocalAdb.revokeAllPermissions(this, (success, msg) -> runOnUiThread(() -> {
             if (isFinishing()) return;
             try {
@@ -3859,6 +3865,7 @@ public class SettingsActivity extends Activity {
                             .setCancelable(false)
                             .create();
                     progress.show();
+                    Ui.escapeHatch(progress);
                     LocalAdb.setDefaultLauncherViaAdb(this, (success, msg) -> runOnUiThread(() -> {
                         if (isFinishing()) return;
                         try {

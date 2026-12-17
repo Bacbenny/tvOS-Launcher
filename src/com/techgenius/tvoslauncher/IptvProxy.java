@@ -70,7 +70,11 @@ final class IptvProxy {
             while (!ss.isClosed()) {
                 try {
                     final Socket s = ss.accept();
-                    POOL.execute(() -> handle(s));
+                    try {
+                        POOL.execute(() -> handle(s));
+                    } catch (RuntimeException rejected) {
+                        try { s.close(); } catch (IOException ignored) { }
+                    }
                 } catch (IOException e) {
                     break;
                 }

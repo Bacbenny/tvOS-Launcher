@@ -196,20 +196,25 @@ public final class RecentAppsOverlay {
                 } catch (Exception ignored) { }
             }
             if (cachedSceneBlur != null) {
-                if (!cachedSceneBlur.isRecycled()) cachedSceneBlur.recycle();
+                Ui.recycleLater(cachedSceneBlur);
                 cachedSceneBlur = null;
             }
         }
     }
 
+    /** Chỉ gỡ overlay đang gắn trong Activity (không đụng overlay cửa sổ do PowerService sở hữu). */
+    public static void dismissIfHostedInActivity() {
+        if (activeRoot != null && activeWm == null) dismiss();
+    }
+
     public static void clearCaches() {
         if (activeRoot != null) return;
         if (cachedSceneBlur != null) {
-            if (!cachedSceneBlur.isRecycled()) cachedSceneBlur.recycle();
+            Ui.recycleLater(cachedSceneBlur);
             cachedSceneBlur = null;
         }
         if (cachedShadowBmp != null) {
-            if (!cachedShadowBmp.isRecycled()) cachedShadowBmp.recycle();
+            Ui.recycleLater(cachedShadowBmp);
             cachedShadowBmp = null;
         }
     }

@@ -1811,15 +1811,17 @@ final class SceneHome {
                     host.overridePendingTransition(R.anim.app_open_enter, R.anim.app_open_exit);
                     final String pkg = d.pkg;
                     host.io.execute(() -> host.noteLaunched(pkg));
+                    host.scheduleLaunchDimFailsafe();
                 } else {
                     host.clearLaunchDim();
+                    host.restoreAfterFailedLaunch();
                 }
                 return;
             }
         }
         // Fallback: open first streaming app or show toast
-        if (!host.apps.isEmpty()) {
-            host.launchAnimated(shelfCards.get(Math.min(focusedShelfIdx, shelfCards.size() - 1)), host.apps.get(0));
+        if (!host.apps.isEmpty() && !shelfCards.isEmpty()) {
+            host.launchAnimated(shelfCards.get(Math.max(0, Math.min(focusedShelfIdx, shelfCards.size() - 1))), host.apps.get(0));
         }
     }
 
@@ -2531,8 +2533,10 @@ final class SceneHome {
                     host.overridePendingTransition(R.anim.app_open_enter, R.anim.app_open_exit);
                     final String pkg = a.pkg;
                     host.io.execute(() -> host.noteLaunched(pkg));
+                    host.scheduleLaunchDimFailsafe();
                 } else {
                     host.clearLaunchDim();
+                    host.restoreAfterFailedLaunch();
                 }
                 return;
             }

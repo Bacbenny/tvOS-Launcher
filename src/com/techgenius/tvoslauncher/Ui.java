@@ -18,6 +18,36 @@ public final class Ui {
     private Ui() { }
 
     /**
+     * Dialog tiến trình không có nút + setCancelable(false) sẽ nhốt người dùng TV nếu tác vụ nền không
+     * bao giờ gọi lại. Sau 10 giây cho phép thoát bằng Back; sau 5 phút tự đóng.
+     */
+    static void escapeHatch(final android.app.Dialog d) {
+        if (d == null) return;
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        h.postDelayed(() -> {
+            try { if (d.isShowing()) d.setCancelable(true); } catch (Throwable ignored) { }
+        }, 10_000L);
+        h.postDelayed(() -> {
+            try { if (d.isShowing()) d.dismiss(); } catch (Throwable ignored) { }
+        }, 300_000L);
+    }
+
+    private static final android.os.Handler RECYCLE_HANDLER = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    /**
+     * Recycle bitmap sau khi RenderThread đã vẽ xong frame đang giữ chúng. Recycle ngay có thể gây
+     * "Canvas: trying to use a recycled bitmap" làm crash cả Launcher.
+     */
+    static void recycleLater(final android.graphics.Bitmap... bitmaps) {
+        if (bitmaps == null) return;
+        RECYCLE_HANDLER.postDelayed(() -> {
+            for (android.graphics.Bitmap b : bitmaps) {
+                try { if (b != null && !b.isRecycled()) b.recycle(); } catch (Throwable ignored) { }
+            }
+        }, 600L);
+    }
+
+    /**
      * Background thread pool whose idle threads automatically exit after {@code keepAliveSec}
      * seconds and run at background priority so UI / RenderThread frames are never starved.
      */
