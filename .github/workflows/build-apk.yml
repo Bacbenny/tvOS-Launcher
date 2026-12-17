@@ -5,6 +5,7 @@ name: Build APK
 on:
   push:
     branches: [main, master]
+    tags: ['v*']
     paths-ignore:
       - '**.md'
       - 'docs/**'
@@ -45,10 +46,23 @@ jobs:
             echo "::warning::Chưa có secret KEYSTORE_BASE64. APK sẽ ký bằng khóa debug tạm, mỗi lần build một khóa khác nên KHÔNG cài đè lên bản cũ được."
           fi
 
+      - name: Chặn phát hành khi thiếu khóa ký
+        if: startsWith(github.ref, 'refs/tags/v') && steps.sign.outputs.keystore == ''
+        run: |
+          echo "::error::Cần secret KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS để phát hành."
+          exit 1
+
+      - name: Đặt số phiên bản
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            echo "VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION_NAME=2.6.0-dev.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          fi
+          echo "VERSION_CODE=$((2600 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+
       - name: Build APK
         env:
-          VERSION_CODE: ${{ github.run_number }}
-          VERSION_NAME: 2.3.${{ github.run_number }}
           RELEASE_KEYSTORE: ${{ steps.sign.outputs.keystore }}
           RELEASE_KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -65,10 +79,9 @@ jobs:
           retention-days: 30
 
       - name: Đăng APK lên Releases
-        if: github.event_name == 'push'
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ github.run_number }}
-          name: Build ${{ github.run_number }}
-          prerelease: true
+          name: tvOS Launcher ${{ github.ref_name }}
+          prerelease: false
           files: build/tvOS-Launcher-*.apk
