@@ -1586,7 +1586,7 @@ public final class CustomMedia {
         return listFolderImages(dir).size();
     }
 
-    /** Đếm nhanh chỉ theo tên file trực tiếp (tối đa 99): dùng cho huy hiệu khi duyệt, tránh ANR trên USB chậm. */
+    /** Đếm nhanh theo tên, gồm cả thư mục con 1 cấp (tối đa 500, giống listFolderImages). */
     public static int countImagesInFolderQuick(File dir) {
         if (dir == null) return 0;
         try {
@@ -1594,7 +1594,18 @@ public final class CustomMedia {
             if (names == null) return 0;
             int n = 0;
             for (String nm : names) {
-                if (nm != null && !nm.startsWith(".") && matchesImageExtension(nm, false) && ++n >= 99) break;
+                if (nm == null || nm.startsWith(".")) continue;
+                if (matchesImageExtension(nm, false)) {
+                    n++;
+                } else {
+                    String[] sub = new File(dir, nm).list(); // null nếu không phải thư mục
+                    if (sub != null) {
+                        for (String s : sub) {
+                            if (s != null && !s.startsWith(".") && matchesImageExtension(s, false)) n++;
+                        }
+                    }
+                }
+                if (n >= 500) return 500;
             }
             return n;
         } catch (Throwable t) {

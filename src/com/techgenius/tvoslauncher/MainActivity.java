@@ -348,7 +348,7 @@ public class MainActivity extends Activity {
         Clicks.init(this);
         // Startup: the app list (package manager, banners, icon colours) and the wallpaper are
         // prepared in the background while the window's views are built (~250 ms saved on 1 GHz TVs).
-        java.util.concurrent.Future<?> appsTask = io.submit(this::loadApps);
+        java.util.concurrent.Future<LoadedApps> appsTask = io.submit(this::resolveApps);
         if (!Scenes.isScenesLook(this)) {
             String wall = prefs.getString("wallpaper", "photo:tessellated-pavement.jpg");
             wallPrefetch = new java.util.concurrent.FutureTask<>(() -> makeWallpaper(wall));
@@ -362,7 +362,8 @@ public class MainActivity extends Activity {
         }
         buildChrome();
         try {
-            appsTask.get(8, java.util.concurrent.TimeUnit.SECONDS);
+            // Luồng nền chỉ quét; cập nhật danh sách luôn trên main thread.
+            applyLoadedApps(appsTask.get(8, java.util.concurrent.TimeUnit.SECONDS));
         } catch (Throwable e) {
             // Quét app lỗi/quá lâu: KHÔNG quét lại đồng bộ trên main thread (Launcher là HOME, crash = vòng lặp
             // crash). Hủy tác vụ cũ, dựng giao diện rỗng rồi nạp lại ở luồng nền.

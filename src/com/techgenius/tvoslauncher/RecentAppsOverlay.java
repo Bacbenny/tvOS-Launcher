@@ -224,7 +224,7 @@ public final class RecentAppsOverlay {
         recordAppUsed(c, pkg, false);
     }
 
-    public static void recordAppUsed(Context c, String pkg, boolean explicitLaunch) {
+    public static synchronized void recordAppUsed(Context c, String pkg, boolean explicitLaunch) {
         if (c == null || pkg == null || pkg.isEmpty()) return;
         String myPkg = c.getPackageName();
         if (pkg.equals(myPkg)
