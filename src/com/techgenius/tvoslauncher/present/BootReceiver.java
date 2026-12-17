@@ -121,7 +121,22 @@ public class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (intent == null || intent.getAction() == null) return;
-        String a = intent.getAction();
+        final String action = intent.getAction();
+        final Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        // Không làm việc nặng (SharedPreferences, SQLite, ServerSocket, ADB repair) trên main thread.
+        final PendingResult pr = goAsync();
+        Thread t = new Thread(() -> {
+            try {
+                handle(app, action);
+            } catch (Throwable ignored) {
+            } finally {
+                try { if (pr != null) pr.finish(); } catch (Throwable ignored) { }
+            }
+        }, "boot-recv");
+        t.start();
+    }
+
+    private static void handle(Context context, String a) {
         boolean isBootEvent = Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(a)
                 || Intent.ACTION_BOOT_COMPLETED.equals(a)
                 || "android.intent.action.QUICKBOOT_POWERON".equals(a)

@@ -27,8 +27,28 @@ final class Pairing {
      * Returns a new token when the PIN matches, else null. Each paired browser keeps its own token
      * (phones, laptops...), up to the last 20; pairing one no longer signs out the others.
      */
+    private int failedAttempts;
+    private long lockedUntil;
+
+    /** True khi đang bị khóa tạm do nhập sai PIN nhiều lần. */
+    synchronized boolean locked() {
+        return android.os.SystemClock.elapsedRealtime() < lockedUntil;
+    }
+
+    private synchronized void noteFailure() {
+        if (++failedAttempts >= 5) {
+            failedAttempts = 0;
+            lockedUntil = android.os.SystemClock.elapsedRealtime() + 60_000L;
+        }
+    }
+
     String pair(String candidate) {
-        if (candidate == null || !candidate.trim().equals(pin)) return null;
+        if (locked()) return null;
+        if (candidate == null || !candidate.trim().equals(pin)) {
+            noteFailure();
+            return null;
+        }
+        synchronized (this) { failedAttempts = 0; }
         String token = UUID.randomUUID().toString() + UUID.randomUUID().toString();
         java.util.List<String> list = tokens();
         list.add(token);

@@ -98,15 +98,27 @@ final class AdminServer {
         s.bind(new java.net.InetSocketAddress(PORT));
         socket = s;
         acceptor = new Thread(() -> {
+            int fails = 0;
             while (!s.isClosed()) {
                 try {
                     Socket client = s.accept();
-                    pool.execute(() -> handle(client));
+                    fails = 0;
+                    try {
+                        pool.execute(() -> handle(client));
+                    } catch (java.util.concurrent.RejectedExecutionException e) {
+                        try { client.close(); } catch (IOException ignored) { }
+                    }
                 } catch (IOException e) {
-                    if (!s.isClosed()) Log.w(TAG, "accept: " + e);
+                    if (s.isClosed()) break;
+                    Log.w(TAG, "accept: " + e);
+                    // Tránh vòng lặp quay 100% CPU khi accept() lỗi liên tục (hết file descriptor...).
+                    try { Thread.sleep(Math.min(2000L, 100L * (++fails))); } catch (InterruptedException ie) { break; }
+                } catch (RuntimeException e) {
+                    Log.w(TAG, "accept runtime: " + e);
                 }
             }
         }, "present-http");
+        acceptor.setDaemon(true);
         acceptor.start();
     }
 
@@ -221,6 +233,10 @@ final class AdminServer {
         if (p.equals("/icon.svg")) { asset(out, "icon.svg", "image/svg+xml"); return; }
         if (p.equals("/api/info")) { json(out, 200, info()); return; }
         if (p.equals("/api/pair") && "POST".equals(r.method)) {
+            if (pairing.locked()) {
+                json(out, 429, new JSONObject().put("error", "Too many attempts. Try again in a minute."));
+                return;
+            }
             String token = pairing.pair(body(r, MAX_PAIR_BODY).optString("pin"));
             if (token == null) json(out, 403, new JSONObject().put("error", I18n.resourceString(AdminServer.this.context, R.string.text_that_pin_doesn_t_match_the_one_on_the_tv)));
             else json(out, 200, new JSONObject().put("token", token));
@@ -596,6 +612,7 @@ final class AdminServer {
             case 400: return "Bad Request";
             case 401: return "Unauthorized";
             case 403: return "Forbidden";
+            case 429: return "Too Many Requests";
             case 404: return "Not Found";
             case 409: return "Conflict";
             case 413: return "Payload Too Large";
