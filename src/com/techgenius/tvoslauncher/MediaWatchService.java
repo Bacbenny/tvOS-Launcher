@@ -34,6 +34,7 @@ public class MediaWatchService extends NotificationListenerService {
 
     MediaSessionManager msm;
     final Map<MediaSession.Token, MediaController.Callback> tracked = new HashMap<>();
+    private final Map<MediaSession.Token, MediaController> controllers = new HashMap<>();
     final MediaSessionManager.OnActiveSessionsChangedListener sessions = this::onSessions;
 
     /** Live instance while the listener is connected (Control Center uses it for Do Not Disturb). */
@@ -93,7 +94,12 @@ public class MediaWatchService extends NotificationListenerService {
             if (msm != null) msm.removeOnActiveSessionsChangedListener(sessions);
         } catch (Throwable ignored) {
         }
+        for (Map.Entry<MediaSession.Token, MediaController.Callback> e : tracked.entrySet()) {
+            MediaController mc = controllers.get(e.getKey());
+            if (mc != null) mc.unregisterCallback(e.getValue());
+        }
         tracked.clear();
+        controllers.clear();
     }
 
     @Override
@@ -119,11 +125,14 @@ public class MediaWatchService extends NotificationListenerService {
 
                     @Override public void onSessionDestroyed() {
                         tracked.remove(mc.getSessionToken());
+                        controllers.remove(mc.getSessionToken());
+                        mc.unregisterCallback(this);
                     }
                 };
                 try {
                     mc.registerCallback(cb, MAIN_HANDLER);
                     tracked.put(mc.getSessionToken(), cb);
+                    controllers.put(mc.getSessionToken(), mc);
                 } catch (Throwable ignored) {
                 }
             }
@@ -262,16 +271,22 @@ public class MediaWatchService extends NotificationListenerService {
 
         static synchronized JSONArray read(Context c) {
             try {
-                return new JSONArray(new String(Suggestions.readAll(new FileInputStream(file(c))), StandardCharsets.UTF_8));
+                return new JSONArray(new String(Suggestions.readAll(
+                        new android.util.AtomicFile(file(c)).openRead()), StandardCharsets.UTF_8));
             } catch (Exception e) {
                 return new JSONArray();
             }
         }
 
         static synchronized void write(Context c, JSONArray a) {
-            try (OutputStream os = new FileOutputStream(file(c))) {
+            android.util.AtomicFile af = new android.util.AtomicFile(file(c));
+            java.io.FileOutputStream os = null;
+            try {
+                os = af.startWrite();
                 os.write(a.toString().getBytes(StandardCharsets.UTF_8));
-            } catch (Exception ignored) {
+                af.finishWrite(os);
+            } catch (Exception e) {
+                if (os != null) af.failWrite(os);
             }
         }
 
@@ -342,7 +357,7 @@ public class MediaWatchService extends NotificationListenerService {
                 }
             }
             String key = pkg + "|" + title;
-            unmarkDismissed(c, key);
+            if (s != null && s.getState() == PlaybackState.STATE_PLAYING) unmarkDismissed(c, key);
             JSONArray old = read(c);
             JSONArray out = new JSONArray();
             JSONObject prev = null;
@@ -378,6 +393,7 @@ public class MediaWatchService extends NotificationListenerService {
                     File dir = new File(c.getFilesDir(), "cw");
                     dir.mkdirs();
                     File f = new File(dir, Integer.toHexString(key.hashCode()) + ".jpg");
+                    if (!(f.length() > 0 && f.getAbsolutePath().equals(art))) {
                     float sc = Math.min(1f, 960f / bmp.getWidth());
                     Bitmap small = sc < 1f ? Bitmap.createScaledBitmap(bmp, Math.round(bmp.getWidth() * sc),
                             Math.round(bmp.getHeight() * sc), true) : bmp;
@@ -385,6 +401,7 @@ public class MediaWatchService extends NotificationListenerService {
                         small.compress(Bitmap.CompressFormat.JPEG, 88, os);
                     }
                     art = f.getAbsolutePath();
+                    }
                 } else if (art.isEmpty() && m != null) {
                     String uri = text(m, MediaMetadata.METADATA_KEY_ART_URI, MediaMetadata.METADATA_KEY_ALBUM_ART_URI,
                             MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI);
@@ -411,6 +428,13 @@ public class MediaWatchService extends NotificationListenerService {
                 JSONObject e = new JSONObject().put("key", key).put("pkg", pkg).put("title", title).put("sub", sub)
                         .put("art", art).put("pos", pos).put("dur", dur).put("ts", System.currentTimeMillis())
                         .put("link", link);
+                // Không ghi lại nếu mục đầu danh sách gần như không đổi (đỡ mòn flash).
+                JSONObject top = old.optJSONObject(0);
+                if (top != null && key.equals(top.optString("key")) && sub.equals(top.optString("sub"))
+                        && art.equals(top.optString("art")) && link.equals(top.optString("link"))
+                        && dur == top.optLong("dur") && Math.abs(pos - top.optLong("pos")) < 10_000L) {
+                    return;
+                }
                 JSONArray res = new JSONArray().put(e);
                 for (int i = 0; i < out.length() && res.length() < MAX; i++) res.put(out.get(i));
                 write(c, res);

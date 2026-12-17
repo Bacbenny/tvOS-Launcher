@@ -3689,7 +3689,7 @@ public class MainActivity extends Activity {
         launchOverlay = null;
         launchTile = null;
         if (ov == null) return;
-        handler.removeCallbacksAndMessages(null);
+        handler.removeCallbacks(launchDimFailsafe);
 
         scroll.setScaleX(1.06f);
         scroll.setScaleY(1.06f);

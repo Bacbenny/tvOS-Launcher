@@ -94,7 +94,7 @@ final class NetTvWidget {
     private static volatile long loadedAt = 0L;
     /** Chữ ký các nguồn playlist mà {@link #channels} đang giữ dữ liệu (null = chưa có). Dùng để biết danh sách nguồn đã đổi. */
     private static volatile String channelsSig = null;
-    private static boolean periodicScheduled = false;
+    private static android.os.Handler scheduledOn = null;
     /** Dựng lại thẻ widget trên màn hình chính (đặt khi tạo thẻ). */
     private static Runnable cardBinder = null;
     /** Nhóm đang chọn ở thanh tab trong popup (null = Tất cả). */
@@ -721,8 +721,8 @@ final class NetTvWidget {
     }
 
     private static void schedulePeriodic(final MainActivity a) {
-        if (periodicScheduled) return;
-        periodicScheduled = true;
+        if (scheduledOn == a.handler) return;
+        scheduledOn = a.handler;
         a.handler.postDelayed(new Runnable() {
             @Override public void run() {
                 Runnable b = cardBinder; // cập nhật "Còn ... phút" mỗi phút

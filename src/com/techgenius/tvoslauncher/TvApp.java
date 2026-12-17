@@ -24,7 +24,7 @@ public final class TvApp extends Application {
             writeCrash(thread, error);
             try {
                 Thread main = Looper.getMainLooper().getThread();
-                if (thread != null && thread != main && isFromOurCode(error)) {
+                if (thread != null && thread != main && !isFatal(error) && isFromOurCode(error)) {
                     Log.e(TAG, "Bỏ qua lỗi ở luồng nền \"" + thread.getName() + "\"", error);
                     return;
                 }
@@ -47,6 +47,14 @@ public final class TvApp extends Application {
             }
         } catch (Throwable ignored) {
         }
+    }
+
+    /** Hết bộ nhớ v.v.: để tiến trình khởi động lại thay vì sống trong trạng thái hỏng. */
+    private static boolean isFatal(Throwable t) {
+        for (int depth = 0; t != null && depth < 4; depth++, t = t.getCause()) {
+            if (t instanceof VirtualMachineError) return true;
+        }
+        return false;
     }
 
     private static boolean isFromOurCode(Throwable t) {

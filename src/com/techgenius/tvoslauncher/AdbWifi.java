@@ -189,7 +189,7 @@ final class AdbWifi {
 
                         @Override
                         public void onServiceResolved(NsdServiceInfo si) {
-                            if (found[0] != null || si == null) return;
+                            if (found[0] != null || si == null || !isOwnAddress(si.getHost())) return;
                             InetAddress addr = si.getHost();
                             int port = si.getPort();
                             if (addr != null && port > 0) {
@@ -1254,7 +1254,7 @@ final class AdbWifi {
                             nsd.resolveService(info, new NsdManager.ResolveListener() {
                                 @Override public void onResolveFailed(NsdServiceInfo si, int err) { }
                                 @Override public void onServiceResolved(NsdServiceInfo si) {
-                                    if (tornDown || si == null || si.getPort() <= 0) return;
+                                    if (tornDown || si == null || si.getPort() <= 0 || !isOwnAddress(si.getHost())) return;
                                     final int p = si.getPort();
                                     final String ip = si.getHost() != null ? si.getHost().getHostAddress() : "";
                                     mdnsPairPort = p;
@@ -1282,7 +1282,7 @@ final class AdbWifi {
                             nsd.resolveService(info, new NsdManager.ResolveListener() {
                                 @Override public void onResolveFailed(NsdServiceInfo si, int err) { }
                                 @Override public void onServiceResolved(NsdServiceInfo si) {
-                                    if (tornDown || si == null || si.getPort() <= 0) return;
+                                    if (tornDown || si == null || si.getPort() <= 0 || !isOwnAddress(si.getHost())) return;
                                     final int p = si.getPort();
                                     final String ip = si.getHost() != null ? si.getHost().getHostAddress() : "127.0.0.1";
                                     mdnsConnPort = p;
@@ -1561,7 +1561,7 @@ final class AdbWifi {
                                 nsd.resolveService(info, new NsdManager.ResolveListener() {
                                     @Override public void onResolveFailed(NsdServiceInfo si, int err) { }
                                     @Override public void onServiceResolved(final NsdServiceInfo si) {
-                                        if (si == null || si.getPort() <= 0) return;
+                                        if (si == null || si.getPort() <= 0 || !isOwnAddress(si.getHost())) return;
                                         final int p = si.getPort();
                                         final String ip = si.getHost() != null ? si.getHost().getHostAddress() : "";
                                         MAIN.post(() -> {
@@ -1592,7 +1592,7 @@ final class AdbWifi {
                                 nsd.resolveService(info, new NsdManager.ResolveListener() {
                                     @Override public void onResolveFailed(NsdServiceInfo si, int err) { }
                                     @Override public void onServiceResolved(final NsdServiceInfo si) {
-                                        if (si == null || si.getPort() <= 0) return;
+                                        if (si == null || si.getPort() <= 0 || !isOwnAddress(si.getHost())) return;
                                         final int p = si.getPort();
                                         final String ip = si.getHost() != null ? si.getHost().getHostAddress() : "127.0.0.1";
                                         saveConnectEndpoint(c, ip, p);
@@ -1750,5 +1750,16 @@ final class AdbWifi {
             }
             if (onDone != null) onDone.run();
         }));
+    }
+
+    /** mDNS thấy mọi thiết bị trong mạng; chỉ nhận địa chỉ của chính TV này. */
+    private static boolean isOwnAddress(java.net.InetAddress a) {
+        if (a == null) return false;
+        if (a.isLoopbackAddress()) return true;
+        try {
+            return java.net.NetworkInterface.getByInetAddress(a) != null;
+        } catch (java.net.SocketException e) {
+            return false;
+        }
     }
 }

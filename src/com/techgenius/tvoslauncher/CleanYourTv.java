@@ -70,7 +70,7 @@ public final class CleanYourTv {
      */
     private static final Pattern CORE_RE = Pattern.compile(
             "^(android"
-            + "|com\\.android\\.(systemui|settings|tv\\.settings|providers\\..*|inputmethod\\..*| server\\..*|permissioncontroller|packageinstaller| vending|defcontainer|shell|bluetooth|nfc|se|keychain|certinstaller|externalstorage|location\\.fused|networkstack.*|wifi.*|captiveportallogin|pacprocessor|proxyhandler|statementservice|companiondevicemanager|mms\\.service|mtp|ons|rkpdapp|sdksandbox|sharedstoragebackup|vpndialogs|wallpapercropper|htmlviewer)"
+            + "|com\\.android\\.(systemui|settings|tv\\.settings|providers\\..*|inputmethod\\..*|server\\..*|permissioncontroller|packageinstaller|vending|defcontainer|shell|bluetooth|nfc|se|keychain|certinstaller|externalstorage|location\\.fused|networkstack.*|wifi.*|captiveportallogin|pacprocessor|proxyhandler|statementservice|companiondevicemanager|mms\\.service|mtp|ons|rkpdapp|sdksandbox|sharedstoragebackup|vpndialogs|wallpapercropper|htmlviewer)"
             + "|com\\.google\\.android\\.(gms|gsf|gsf\\.login|packageinstaller|permissioncontroller|ext\\.services|ext\\.shared|networkstack.*|captiveportallogin|webview|trichromelibrary|tv\\.frameworkpackagestubs|modulemetadata|ondevicepersonalization\\.services|federatedcompute|sdksandbox|adservices\\.api)"
             + ")$"
     );
@@ -791,6 +791,56 @@ public final class CleanYourTv {
         }
     }
 
+    private static boolean isPackageDisabled(Context c, String pkg) {
+        try {
+            return !c.getPackageManager()
+                    .getApplicationInfo(pkg, PackageManager.MATCH_DISABLED_COMPONENTS).enabled;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Bỏ khỏi danh sách đã lưu những gói vừa yêu cầu nhưng thực tế không bị tắt. */
+    private static void dropNotDisabled(Context c, List<String> requested, List<String> savedBefore) {
+        LinkedHashSet<String> keep = new LinkedHashSet<>(getSavedDisabledPackages(c));
+        for (String pkg : requested) {
+            if (!savedBefore.contains(pkg) && !isPackageDisabled(c, pkg)) keep.remove(pkg);
+        }
+        boolean anyDisabled = false;
+        for (String pkg : requested) {
+            if (isPackageDisabled(c, pkg)) anyDisabled = true;
+        }
+        if (keep.isEmpty()) {
+            clearSavedDisabledPackages(c);
+            return;
+        }
+        String slug = prefs(c).getString(KEY_DEBLOAT_DONE_MODEL, "");
+        clearSavedDisabledPackages(c);
+        saveDisabledPackages(c, slug, new ArrayList<>(keep));
+        if (!anyDisabled) forgetDebloatDone(c);
+    }
+
+    /** Để isDebloatDone dựa vào trạng thái thật thay vì danh sách lưu sẵn. */
+    private static void forgetDebloatDone(Context c) {
+        prefs(c).edit().remove(KEY_DEBLOAT_DONE_MODEL).apply();
+    }
+
+    /** Đặt app làm Home rồi kiểm tra lại. Gọi trên luồng nền. */
+    private static boolean ensureWeAreHome(Context c) {
+        List<String> cmds = new ArrayList<>();
+        cmds.add("cmd role add-role-holder --user 0 android.app.role.HOME com.techgenius.tvoslauncher");
+        cmds.add("cmd package set-home-activity --user 0 com.techgenius.tvoslauncher/.MainActivity");
+        if (!LocalAdb.execShellSequential(c, cmds, null)) return false;
+        if (Perms.isDefaultHome(c)) return true;
+        // TCL/Philips Android 11+: isDefaultHome trả false khi launcher gốc còn bật,
+        // nên ở đây chỉ cần xác nhận app đã giữ vai trò Home.
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            android.app.role.RoleManager rm = c.getSystemService(android.app.role.RoleManager.class);
+            return rm != null && rm.isRoleHeld(android.app.role.RoleManager.ROLE_HOME);
+        }
+        return false;
+    }
+
     private static void clearSavedDisabledPackages(Context c) {
         prefs(c).edit()
                 .remove(KEY_DISABLED_PKGS)
@@ -885,6 +935,14 @@ public final class CleanYourTv {
     public static boolean isCriticalProtectedService(String pkg, String appLabel) {
         if (pkg != null) {
             String lowPkg = pkg.toLowerCase(Locale.US);
+            // Chặn cứng: tắt các gói này có thể làm TV không dùng được.
+            if (lowPkg.equals("com.android.systemui")
+                    || lowPkg.equals("com.android.settings")
+                    || lowPkg.equals("com.android.tv.settings")
+                    || lowPkg.equals("com.google.android.inputmethod.latin")
+                    || lowPkg.equals("com.google.android.tv.remote.service")) {
+                return true;
+            }
             if (lowPkg.equals("com.xiaomi.bluetooth")
                     || lowPkg.equals("com.mi.bluetooth")
                     || lowPkg.equals("com.xiaomi.mitv.bluetooth")
@@ -2293,11 +2351,20 @@ public final class CleanYourTv {
             }
             cmds.add("sync");
 
-            boolean connected = LocalAdb.execShellSequential(activity, cmds, null);
+            final boolean homeBlocked = disable && Perms.isAnySystemLauncherPackage(activity, pkg)
+                    && !ensureWeAreHome(activity);
+            List<String> savedBefore = getSavedDisabledPackages(activity);
+            if (disable && !homeBlocked) {
+                // Lưu trước khi tắt để vẫn khôi phục được nếu ADB đứt giữa chừng.
+                String slug = getSelectedModelSlug(activity);
+                saveDisabledPackages(activity, slug.isEmpty() ? "manual" : slug, Collections.singletonList(pkg));
+            }
+            boolean connected = !homeBlocked && LocalAdb.execShellSequential(activity, cmds, null);
+            final boolean failed = disable && !homeBlocked && !isPackageDisabled(activity, pkg);
+            if (disable && !homeBlocked && !connected) forgetDebloatDone(activity);
             if (connected) {
                 if (disable) {
-                    String slug = getSelectedModelSlug(activity);
-                    saveDisabledPackages(activity, slug.isEmpty() ? "manual" : slug, Collections.singletonList(pkg));
+                    dropNotDisabled(activity, Collections.singletonList(pkg), savedBefore);
                 } else {
                     List<String> remaining = new ArrayList<>(getSavedDisabledPackages(activity));
                     remaining.remove(pkg);
@@ -2311,11 +2378,22 @@ public final class CleanYourTv {
                     progress.dismiss();
                 } catch (Throwable ignored) {
                 }
+                if (homeBlocked || (connected && failed)) {
+                    dialog(activity, pkg)
+                            .setMessage(homeBlocked
+                                    ? "Chưa xác nhận được tvOS Launcher là Home (kiểm tra cả kết nối ADB) nên chưa tắt launcher này."
+                                    : "Không tắt được gói này.")
+                            .setPositiveButton(I18n.resourceString(activity, R.string.text_ok), null)
+                            .show();
+                    // Không gọi onDone: giao diện sẽ không đánh dấu nhầm là đã tắt.
+                    return;
+                }
                 if (!connected) {
                     dialog(activity, I18n.resourceString(activity, R.string.text_adb_connection_required))
                             .setMessage(I18n.resourceString(activity, R.string.text_could_not_connect_to_local_adb_on_port_5_4d4bb1))
                             .setPositiveButton(I18n.resourceString(activity, R.string.text_ok), null)
                             .show();
+                    return;
                 }
                 if (onDone != null) onDone.run();
             });
@@ -2717,26 +2795,36 @@ public final class CleanYourTv {
         Ui.escapeHatch(progress);
 
         new Thread(() -> {
-            List<String> commands = new ArrayList<>(safePkgs.size() + 2);
-            // Set tvOS Launcher as default home role holder too
+            List<String> targets = new ArrayList<>(safePkgs);
+            boolean hasLauncher = false;
+            for (String pkg : targets) {
+                if (Perms.isAnySystemLauncherPackage(activity, pkg)) hasLauncher = true;
+            }
+            if (hasLauncher && !ensureWeAreHome(activity)) {
+                // Chưa là Home: giữ nguyên launcher gốc và watchdog của nó.
+                for (java.util.Iterator<String> it = targets.iterator(); it.hasNext(); ) {
+                    String pkg = it.next();
+                    if (Perms.isAnySystemLauncherPackage(activity, pkg)
+                            || "com.google.android.tungsten.setupwraith".equals(pkg)) {
+                        it.remove();
+                    }
+                }
+            }
+
+            List<String> commands = new ArrayList<>(targets.size() + 2);
             commands.add("cmd role add-role-holder --user 0 android.app.role.HOME com.techgenius.tvoslauncher");
-            for (String pkg : safePkgs) {
+            for (String pkg : targets) {
                 commands.add("pm disable-user --user 0 " + pkg);
             }
             commands.add("sync");
 
-            final List<String> succeededPkgs = new ArrayList<>();
-            final List<String> failedPkgs = new ArrayList<>();
+            // Lưu trước khi tắt để vẫn khôi phục được nếu ADB đứt giữa chừng.
+            List<String> savedBefore = getSavedDisabledPackages(activity);
+            if (!targets.isEmpty()) saveDisabledPackages(activity, model.slug, targets);
 
             boolean connected = LocalAdb.execShellSequential(activity, commands, (idx, total, cmd, output) -> {
                 if (cmd.startsWith("pm disable-user --user 0 ")) {
                     String pkg = cmd.substring("pm disable-user --user 0 ".length()).trim();
-                    if (output != null && (output.contains("disabled-user") || output.contains("new state"))) {
-                        succeededPkgs.add(pkg);
-                    } else {
-                        // Even if output was terse, check PackageManager state
-                        succeededPkgs.add(pkg);
-                    }
                     activity.runOnUiThread(() -> {
                         if (!activity.isFinishing()) {
                             progress.setMessage(I18n.resourceString(activity, R.string.cyt_disabling_progress,
@@ -2746,8 +2834,13 @@ public final class CleanYourTv {
                 }
             });
 
-            if (connected) {
-                saveDisabledPackages(activity, model.slug, safePkgs);
+            // Mất kết nối thì giữ nguyên danh sách: khôi phục thừa vô hại, thiếu mới nguy hiểm.
+            if (connected) dropNotDisabled(activity, targets, savedBefore);
+            else forgetDebloatDone(activity);
+
+            final List<String> failedPkgs = new ArrayList<>();
+            for (String pkg : safePkgs) {
+                if (!isPackageDisabled(activity, pkg)) failedPkgs.add(pkg);
             }
 
             activity.runOnUiThread(() -> {
@@ -2769,7 +2862,10 @@ public final class CleanYourTv {
                 dialog(activity, I18n.resourceString(activity, R.string.text_debloat_complete))
                         .setMessage(I18n.resourceString(activity, model.title.isEmpty()
                                         ? R.string.cyt_disabled_for_model_empty : R.string.cyt_disabled_for_model,
-                                safePkgs.size(), model.title, getSavedDisabledPackages(activity).size()))
+                                safePkgs.size() - failedPkgs.size(), model.title,
+                                getSavedDisabledPackages(activity).size())
+                                + (failedPkgs.isEmpty() ? ""
+                                        : "\n\nChưa tắt được:\n" + TextUtils.join("\n", failedPkgs)))
                         .setPositiveButton(I18n.resourceString(activity, R.string.text_done), null)
                         .show();
             });

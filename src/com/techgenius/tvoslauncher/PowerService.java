@@ -360,11 +360,9 @@ public class PowerService extends AccessibilityService {
                     volDir = 0;
                     return;
                 }
-                android.os.IBinder ib = cachedInputBinder;
-                if (ib != null && checkHardwareKeyDownState(ib) == 0) {
-                    volDir = 0;
-                    mode3LastReleaseMs = SystemClock.uptimeMillis();
-                    return;
+                // Đánh thức luồng dump nền để kiểm tra nhả phím, không dump trên luồng chính.
+                synchronized (volDumpWakeLock) {
+                    volDumpWakeLock.notifyAll();
                 }
             }
             long activeRef = Math.max(volDownTime, lastKeyActiveTime);
@@ -529,6 +527,7 @@ public class PowerService extends AccessibilityService {
         unregisterVolumeLongPressListener();
         stopVolumeWatcher();
         stopAudioDumpVolumeWatcher();
+        cancelForceStop();
         if (instance == this) instance = null;
         return super.onUnbind(intent);
     }
@@ -539,6 +538,7 @@ public class PowerService extends AccessibilityService {
         unregisterVolumeChangedReceiver();
         stopVolumeWatcher();
         stopAudioDumpVolumeWatcher();
+        cancelForceStop();
         if (instance == this) instance = null;
         Context appCtx = getApplicationContext();
         if (LocalAdb.shouldAutoRepairAccessibility(appCtx)) {
@@ -611,15 +611,36 @@ public class PowerService extends AccessibilityService {
         }
     }
 
+    private static final String[] HIDDEN_API_KEYS = {
+            "hidden_api_policy", "hidden_api_policy_p_apps", "hidden_api_policy_pre_p_apps"};
+
     private void ensureHiddenApiPolicyForBinderDump() {
-        if (LocalAdb.hasWriteSecureSettings(this)) {
-            try {
-                android.content.ContentResolver cr = getContentResolver();
-                Settings.Global.putInt(cr, "hidden_api_policy", 1);
-                Settings.Global.putInt(cr, "hidden_api_policy_p_apps", 1);
-                Settings.Global.putInt(cr, "hidden_api_policy_pre_p_apps", 1);
-            } catch (Throwable ignored) {
+        if (!LocalAdb.hasWriteSecureSettings(this)) return;
+        try {
+            android.content.ContentResolver cr = getContentResolver();
+            android.content.SharedPreferences sp = getSharedPreferences("hidden_api_backup", MODE_PRIVATE);
+            for (String key : HIDDEN_API_KEYS) {
+                if (!sp.contains(key)) {
+                    String old = Settings.Global.getString(cr, key);
+                    sp.edit().putString(key, old == null ? "" : old).apply();
+                }
+                Settings.Global.putInt(cr, key, 1);
             }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void restoreHiddenApiPolicy() {
+        if (!LocalAdb.hasWriteSecureSettings(this)) return;
+        try {
+            android.content.SharedPreferences sp = getSharedPreferences("hidden_api_backup", MODE_PRIVATE);
+            for (String key : HIDDEN_API_KEYS) {
+                if (!sp.contains(key)) continue;
+                String old = sp.getString(key, "");
+                Settings.Global.putString(getContentResolver(), key, old.isEmpty() ? null : old);
+            }
+            sp.edit().clear().apply();
+        } catch (Throwable ignored) {
         }
     }
 
@@ -686,6 +707,7 @@ public class PowerService extends AccessibilityService {
             unregisterVolumeChangedReceiver();
             stopVolumeWatcher();
             stopAudioDumpVolumeWatcher();
+            restoreHiddenApiPolicy();
         }
     }
 
@@ -693,15 +715,7 @@ public class PowerService extends AccessibilityService {
         if (volLongPressRegistered) return true;
         if (!LocalAdb.hasVolumeLongPressPermission(this)) return false;
         try {
-            if (LocalAdb.hasWriteSecureSettings(this)) {
-                try {
-                    android.content.ContentResolver cr = getContentResolver();
-                    Settings.Global.putInt(cr, "hidden_api_policy", 1);
-                    Settings.Global.putInt(cr, "hidden_api_policy_p_apps", 1);
-                    Settings.Global.putInt(cr, "hidden_api_policy_pre_p_apps", 1);
-                } catch (Throwable ignored) {
-                }
-            }
+            ensureHiddenApiPolicyForBinderDump();
             android.media.session.MediaSessionManager msm =
                     (android.media.session.MediaSessionManager) getSystemService(Context.MEDIA_SESSION_SERVICE);
             if (msm == null) return false;
@@ -796,12 +810,20 @@ public class PowerService extends AccessibilityService {
         }
     }
 
+    private volatile int volWatchGen;
+    private volatile int audioWatchGen;
+    private java.util.concurrent.atomic.AtomicReference<java.net.Socket> volWatchSocket;
+
     private synchronized void startVolumeWatcher() {
         if (volWatchActive && volWatchThread != null && volWatchThread.isAlive()) {
             return;
         }
         volWatchActive = true;
         final Context appCtx = getApplicationContext();
+        final int gen = ++volWatchGen;
+        final java.util.concurrent.atomic.AtomicReference<java.net.Socket> socketRef =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        volWatchSocket = socketRef;
         volWatchThread = new Thread(() -> {
             LocalAdb.watchVolumeKeys(
                     appCtx,
@@ -813,12 +835,13 @@ public class PowerService extends AccessibilityService {
                         }
                         handler.post(() -> onVolumeKeyState(dir, down, isRepeat));
                     },
-                    () -> instance == this && volWatchActive
+                    () -> instance == this && volWatchActive && gen == volWatchGen
                             && LocalAdb.getAdbMode(appCtx) == LocalAdb.ADB_MODE_PERSISTENT
                             && ButtonMapper.isVolumeHoldFixEnabled(appCtx)
                             && (ButtonMapper.getVolumeHoldFixMode(appCtx) == ButtonMapper.VOLUME_FIX_MODE_1
                                 || ButtonMapper.getVolumeHoldFixMode(appCtx) == ButtonMapper.VOLUME_FIX_MODE_3
-                                || !LocalAdb.hasDumpPermission(appCtx))
+                                || !LocalAdb.hasDumpPermission(appCtx)),
+                    socketRef
             );
         }, "vol-hold-watch");
         volWatchThread.setDaemon(true);
@@ -827,6 +850,11 @@ public class PowerService extends AccessibilityService {
 
     private synchronized void stopVolumeWatcher() {
         volWatchActive = false;
+        volWatchGen++;
+        java.net.Socket sock = volWatchSocket != null ? volWatchSocket.get() : null;
+        if (sock != null) {
+            try { sock.close(); } catch (java.io.IOException ignored) { }
+        }
         volDir = 0;
         handler.removeCallbacks(volRepeatRunnable);
         if (volWatchThread != null) {
@@ -947,6 +975,7 @@ public class PowerService extends AccessibilityService {
         audioDumpWatchActive = true;
         final Context appCtx = getApplicationContext();
         final String myPkg = appCtx.getPackageName();
+        final int gen = ++audioWatchGen;
         audioDumpWatchThread = new Thread(() -> {
             android.os.IBinder audioBinder = null;
             android.os.IBinder inputBinder = null;
@@ -958,13 +987,13 @@ public class PowerService extends AccessibilityService {
             long lastFastPulseMs = 0L;
             int lastFastPulseDir = 0;
 
-            while (instance == this && audioDumpWatchActive && ButtonMapper.isVolumeHoldFixEnabled(appCtx)) {
+            while (instance == this && audioDumpWatchActive && gen == audioWatchGen && ButtonMapper.isVolumeHoldFixEnabled(appCtx)) {
                 try {
                     long nowLoopMs = SystemClock.uptimeMillis();
                     boolean hasPendingBroadcast = pendingBroadcastVolDir != 0 && (nowLoopMs - pendingBroadcastVolMs) < 350L;
                     // Pause binder dump polling while a game/emulator is in the foreground or during brief D-Pad bursts
                     // (never pause if a volume key is actively held or a VOLUME_CHANGED broadcast just arrived)
-                    if (foregroundIsGame || (!wmKeyIsDown && !hasPendingBroadcast && (nowLoopMs - lastDpadEventUptimeMs) < 250L)) {
+                    if ((foregroundIsGame && volDir == 0) || (volDir == 0 && !wmKeyIsDown && !hasPendingBroadcast && (nowLoopMs - lastDpadEventUptimeMs) < 250L)) {
                         Thread.sleep(foregroundIsGame ? 250L : 80L);
                         continue;
                     }
@@ -1275,8 +1304,8 @@ public class PowerService extends AccessibilityService {
                     }
 
                     long sleepMs = (mode == ButtonMapper.VOLUME_FIX_MODE_3)
-                            ? (wmKeyIsDown ? 12L : 80L)
-                            : (wmKeyIsDown ? 45L : 160L);
+                            ? (wmKeyIsDown || volDir != 0 ? 12L : 250L)
+                            : (wmKeyIsDown || volDir != 0 ? 45L : 400L);
                     synchronized (volDumpWakeLock) {
                         volDumpWakeLock.wait(sleepMs);
                     }
@@ -1300,6 +1329,7 @@ public class PowerService extends AccessibilityService {
 
     private synchronized void stopAudioDumpVolumeWatcher() {
         audioDumpWatchActive = false;
+        audioWatchGen++;
         volDir = 0;
         handler.removeCallbacks(volRepeatRunnable);
         synchronized (volDumpWakeLock) {
@@ -1390,6 +1420,17 @@ public class PowerService extends AccessibilityService {
         queue.addAll(pkgs);
         onDone = done;
         next(c);
+    }
+
+    private static void cancelForceStop() {
+        handler.removeCallbacks(timeout);
+        queue.clear();
+        current = null;
+        clickedStop = false;
+        clickedOk = false;
+        Runnable r = onDone;
+        onDone = null;
+        if (r != null) r.run();
     }
 
     private static void next(Context c) {

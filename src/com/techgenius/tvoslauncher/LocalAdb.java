@@ -512,13 +512,6 @@ final class LocalAdb {
             String newAcc = buildCleanAccessibilityServicesList(c, existingAcc);
             Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, newAcc);
             Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1);
-            try {
-                Settings.Global.putInt(cr, "hidden_api_policy", 1);
-                Settings.Global.putInt(cr, "hidden_api_policy_p_apps", 1);
-                Settings.Global.putInt(cr, "hidden_api_policy_pre_p_apps", 1);
-            } catch (Throwable ignored) {
-            }
-
             // Also restore NotificationListener in-process (even on low-RAM TVs where ro.config.low_ram=true,
             // setting enabled_notification_listeners allows MediaSessionManager.getActiveSessions to work!)
             try {
@@ -770,7 +763,8 @@ final class LocalAdb {
      * Required on Android TV because PhoneWindowManager intercepts volume keys before AccessibilityService.onKeyEvent,
      * while AccessibilityService key filtering disables Android's default volume repeat in InputDispatcher.
      */
-    static void watchVolumeKeys(Context c, VolumeKeyListener listener, BooleanSupplier shouldRun) {
+    static void watchVolumeKeys(Context c, VolumeKeyListener listener, BooleanSupplier shouldRun,
+                                java.util.concurrent.atomic.AtomicReference<Socket> socketRef) {
         while (shouldRun.getAsBoolean()) {
             if (setupGrantInProgress || !isPaired(c)) {
                 try {
@@ -790,6 +784,8 @@ final class LocalAdb {
                 try {
                     KeyPair kp = getOrCreateKeyPair(c);
                     try (Socket s = new Socket()) {
+                        socketRef.set(s); // để bên dừng đóng được socket đang chặn ở read
+                        if (!shouldRun.getAsBoolean()) break;
                         s.connect(new InetSocketAddress(host, port), 1500);
                         s.setSoTimeout(0);
                         s.setTcpNoDelay(true);
@@ -936,10 +932,7 @@ final class LocalAdb {
                     + "pm grant " + pkg + " android.permission.DUMP 2>/dev/null; "
                     + "pm grant " + pkg + " android.permission.SET_VOLUME_KEY_LONG_PRESS_LISTENER 2>/dev/null; "
                     + "pm grant " + pkg + " android.permission.READ_TV_LISTINGS 2>/dev/null; "
-                    + "appops set " + pkg + " READ_TV_LISTINGS allow 2>/dev/null; "
-                    + "settings put global hidden_api_policy 1 2>/dev/null; "
-                    + "settings put global hidden_api_policy_p_apps 1 2>/dev/null; "
-                    + "settings put global hidden_api_policy_pre_p_apps 1 2>/dev/null";
+                    + "appops set " + pkg + " READ_TV_LISTINGS allow 2>/dev/null";
             String[] hosts = {"127.0.0.1", localLanIp()};
             for (String h : hosts) {
                 if (h == null || h.isEmpty()) continue;
@@ -1064,20 +1057,15 @@ final class LocalAdb {
      * and SET_VOLUME_KEY_LONG_PRESS_LISTENER, switches to Secure Mode, and verifies the ADB port is closed.
      */
     static void closeAdbPort(Context c, Callback cb) {
-        if (c != null) {
-            setAdbMode(c, ADB_MODE_SECURE_CLOSE);
-        }
+        final int previousMode = getAdbMode(c);
+        setAdbMode(c, ADB_MODE_SECURE_CLOSE);
         new Thread(() -> {
             String pkg = c.getPackageName();
             String script = "pm grant " + pkg + " android.permission.WRITE_SECURE_SETTINGS 2>/dev/null; "
                     + "pm grant " + pkg + " android.permission.DUMP 2>/dev/null; "
                     + "pm grant " + pkg + " android.permission.SET_VOLUME_KEY_LONG_PRESS_LISTENER 2>/dev/null; "
                     + "pm grant " + pkg + " android.permission.READ_TV_LISTINGS 2>/dev/null; "
-                    + "appops set " + pkg + " READ_TV_LISTINGS allow 2>/dev/null; "
-                    + "settings put global hidden_api_policy 1 2>/dev/null; "
-                    + "settings put global hidden_api_policy_p_apps 1 2>/dev/null; "
-                    + "settings put global hidden_api_policy_pre_p_apps 1 2>/dev/null; "
-                    + "settings put global adb_enabled 0 2>/dev/null";
+                    + "appops set " + pkg + " READ_TV_LISTINGS allow 2>/dev/null";
             String[] hosts = {"127.0.0.1", localLanIp()};
             for (String h : hosts) {
                 if (h == null || h.isEmpty()) continue;
@@ -1092,9 +1080,6 @@ final class LocalAdb {
             if (hasWriteSecureSettings(c)) {
                 try {
                     android.content.ContentResolver cr = c.getContentResolver();
-                    Settings.Global.putInt(cr, "hidden_api_policy", 1);
-                    Settings.Global.putInt(cr, "hidden_api_policy_p_apps", 1);
-                    Settings.Global.putInt(cr, "hidden_api_policy_pre_p_apps", 1);
                     Settings.Global.putInt(cr, Settings.Global.ADB_ENABLED, 0);
                 } catch (Throwable ignored) {
                 }
@@ -1109,6 +1094,7 @@ final class LocalAdb {
                 stillOpen = resolveOpenPort(c, lan, 350) > 0;
             }
             portReachable = stillOpen;
+            if (stillOpen) setAdbMode(c, previousMode);
             if (PowerService.instance != null) {
                 PowerService.instance.syncVolumeHoldFix();
             }
@@ -1201,9 +1187,6 @@ final class LocalAdb {
                 cmds.add("pm grant " + pkg + " android.permission.SET_VOLUME_KEY_LONG_PRESS_LISTENER 2>/dev/null");
                 cmds.add("pm grant " + pkg + " android.permission.READ_TV_LISTINGS 2>/dev/null");
                 cmds.add("appops set " + pkg + " READ_TV_LISTINGS allow 2>/dev/null");
-                cmds.add("settings put global hidden_api_policy 1 2>/dev/null");
-                cmds.add("settings put global hidden_api_policy_p_apps 1 2>/dev/null");
-                cmds.add("settings put global hidden_api_policy_pre_p_apps 1 2>/dev/null");
 
                 // 1. Runtime Location permissions (only if not already granted)
                 try {
@@ -1278,10 +1261,6 @@ final class LocalAdb {
                 cmds.add("cmd package set-home-activity " + pkg + "/" + MainActivity.class.getName() + " 2>/dev/null");
                 cmds.add("pm set-home-activity --user 0 " + pkg + "/" + MainActivity.class.getName() + " 2>/dev/null");
 
-                // 6. If Secure Mode (closeAdbAfter) was requested, close ADB right at the end of setup
-                if (closeAdbAfter) {
-                    cmds.add("settings put global adb_enabled 0 2>/dev/null");
-                }
 
                 // Connect to the first reachable host/port only so we NEVER trigger a second RSA key prompt!
                 String[] hosts = {"127.0.0.1", localLanIp()};
@@ -1303,9 +1282,20 @@ final class LocalAdb {
                         runShellCommandsOnHost(c, targetHost, targetPort, cmds, null);
                         setPaired(c, true);
                         repairPermissionsViaSecureSettings(c);
+                        // Chỉ tắt ADB khi chắc chắn đã có quyền tự bật lại.
+                        boolean closed = false;
+                        if ((closeAdbAfter || getAdbMode(c) == ADB_MODE_SECURE_CLOSE) && hasWriteSecureSettings(c)) {
+                            try {
+                                Settings.Global.putInt(c.getContentResolver(), Settings.Global.ADB_ENABLED, 0);
+                                closed = true;
+                            } catch (Throwable ignored) { }
+                        }
+                        if (!closed && getAdbMode(c) == ADB_MODE_SECURE_CLOSE) {
+                            setAdbMode(c, ADB_MODE_PERSISTENT);
+                        }
                         setupGrantInProgress = false;
                         ensureKeepAliveWatchdog(c);
-                        if (closeAdbAfter || getAdbMode(c) == ADB_MODE_SECURE_CLOSE) {
+                        if (closed) {
                             try { Thread.sleep(350L); } catch (InterruptedException ignored) { }
                             portReachable = false;
                         } else {
@@ -1314,7 +1304,7 @@ final class LocalAdb {
                         if (PowerService.instance != null) {
                             PowerService.instance.syncVolumeHoldFix();
                         }
-                        if (cb != null) cb.onResult(true, closeAdbAfter ? "CLOSED_ADB" : null);
+                        if (cb != null) cb.onResult(true, closed ? "CLOSED_ADB" : null);
                         return;
                     } catch (Exception e) {
                         lastErr = e;
