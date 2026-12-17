@@ -77,6 +77,8 @@ final class NetTvWidget {
     private static final long MIN_REFRESH_MS = 60_000L;          // mở popup: tải lại nếu bản cũ hơn 1 phút
     private static final long PERIODIC_MS = 30 * 60_000L;        // nền: 30 phút một lần
     private static final int MAX_BYTES = 8 * 1024 * 1024;
+    /** Chờ tối đa chừng này cho tất cả playlist; link nào chưa xong thì dùng bản đã lưu. */
+    private static final long FETCH_DEADLINE_MS = 45_000L;
 
     static final class Channel {
         String name, url, group, logo;
@@ -90,6 +92,8 @@ final class NetTvWidget {
     private static volatile boolean pendingForce = false;
     private static volatile String lastError = null;
     private static volatile long loadedAt = 0L;
+    /** Chữ ký các nguồn playlist mà {@link #channels} đang giữ dữ liệu (null = chưa có). Dùng để biết danh sách nguồn đã đổi. */
+    private static volatile String channelsSig = null;
     private static boolean periodicScheduled = false;
     /** Dựng lại thẻ widget trên màn hình chính (đặt khi tạo thẻ). */
     private static Runnable cardBinder = null;
@@ -116,23 +120,50 @@ final class NetTvWidget {
         else a.handler.postDelayed(() -> refresh(a, false), wait);
     }
 
-    /** MainActivity.onResume: TV bật lại / quay về launcher thì tải lại danh sách nếu bản cũ hơn 5 phút. */
+    /**
+     * MainActivity.onResume: quay về launcher thì làm mới danh sách.
+     * - Nếu danh sách playlist đã đổi (vd. vừa sửa trong Cài đặt): bỏ dữ liệu cũ và tải lại ngay.
+     * - Ngược lại chỉ tải lại khi bản hiện có cũ hơn 5 phút.
+     */
     static void refreshOnResume(MainActivity a) {
         if (cardBinder == null) return; // widget chưa được dựng trên màn hình chính
+        String cur = sig(a);
+        boolean sourcesChanged = channelsSig != null && !channelsSig.equals(cur);
+        if (sourcesChanged) {
+            resetState(a);
+            onChanged(); // xóa dữ liệu cũ khỏi thẻ + popup ngay
+            refresh(a, true);
+            return;
+        }
         if (android.os.SystemClock.elapsedRealtime() - PROCESS_START < STARTUP_REFRESH_DELAY_MS) return; // đang khởi động
         if (!channels.isEmpty() && System.currentTimeMillis() - loadedAt < RESUME_REFRESH_MS) return;
         refresh(a, true);
     }
 
+    /** Thời điểm người dùng bấm Quay lại ở trình phát (0 = không có yêu cầu). */
+    private static volatile long reopenAt = 0L;
+    /** Chỉ mở lại popup nếu quay về launcher trong chừng này sau khi bấm Quay lại (tránh cờ cũ còn sót). */
+    private static final long REOPEN_WINDOW_MS = 8_000L;
+    /** Popup đang hiện (nếu có), để không mở chồng hai lần. */
+    private static Dialog openDialog = null;
+
     static void requestReopen() {
-        if (lastPlayedUrl != null) reopenRequested = true;
+        if (lastPlayedUrl != null) {
+            reopenRequested = true;
+            reopenAt = android.os.SystemClock.elapsedRealtime();
+        }
     }
 
     /** MainActivity.onResume gọi: nếu vừa quay về từ trình phát bằng nút Quay lại thì hiện lại popup. */
     static void reopenIfRequested(final MainActivity a) {
         if (!reopenRequested) return;
         reopenRequested = false;
-        a.handler.post(() -> showChannelDialog(a));
+        long age = android.os.SystemClock.elapsedRealtime() - reopenAt;
+        if (age < 0 || age > REOPEN_WINDOW_MS) return;
+        a.handler.post(() -> {
+            if (a.isFinishing() || a.isDestroyed()) return;
+            showChannelDialog(a);
+        });
     }
 
     private NetTvWidget() {}
@@ -232,6 +263,7 @@ final class NetTvWidget {
     private static void resetState(Context c) {
         sp(c).edit().remove(K_TIME).apply();
         channels = new ArrayList<>();
+        channelsSig = null;
         loadedAt = 0L;
         lastError = null;
     }
@@ -559,6 +591,7 @@ final class NetTvWidget {
     }
 
     private static void loadCache(Context c) {
+        final String sg0 = sig(c);
         List<Channel> merged = new ArrayList<>();
         long newest = 0L;
         for (Src sc : sources(c)) {
@@ -568,8 +601,10 @@ final class NetTvWidget {
             merged.addAll(l);
             newest = Math.max(newest, cacheFile(c, sc).lastModified());
         }
-        if (!merged.isEmpty()) {
+        // Chỉ dùng cache khi chưa có dữ liệu mới hơn và danh sách nguồn vẫn như lúc bắt đầu đọc.
+        if (!merged.isEmpty() && channels.isEmpty() && sg0.equals(sig(c))) {
             channels = merged;
+            channelsSig = sg0;
             loadedAt = sp(c).getLong(K_TIME, newest);
         }
     }
@@ -626,22 +661,45 @@ final class NetTvWidget {
                         return r;
                     }));
                 }
-                for (java.util.concurrent.Future<FetchRes> f : fs) { // giữ đúng thứ tự playlist
+                // Chờ kết quả theo đúng thứ tự playlist, nhưng không để một link chậm/chết giữ cả danh sách:
+                // - danh sách nguồn đổi giữa chừng: bỏ cuộc ngay để tải lại bằng nguồn mới;
+                // - quá hạn: huỷ link đó và dùng bản đã lưu của nó.
+                final long deadline = android.os.SystemClock.elapsedRealtime() + FETCH_DEADLINE_MS;
+                boolean stale = false;
+                for (int fi = 0; fi < fs.size() && !stale; fi++) {
+                    java.util.concurrent.Future<FetchRes> f = fs.get(fi);
                     FetchRes r = null;
-                    try {
-                        r = f.get();
-                    } catch (Throwable t) {
-                        // coi như lỗi
+                    while (true) {
+                        try {
+                            r = f.get(400, java.util.concurrent.TimeUnit.MILLISECONDS);
+                            break;
+                        } catch (java.util.concurrent.TimeoutException te) {
+                            if (!sg.equals(sig(a))) { stale = true; break; }
+                            if (android.os.SystemClock.elapsedRealtime() > deadline) {
+                                f.cancel(true);
+                                r = new FetchRes();
+                                r.list = readCache(a, srcs.get(fi));
+                                if (r.list != null) tagGroups(srcs.get(fi), r.list);
+                                break;
+                            }
+                        } catch (Throwable t) {
+                            break; // coi như lỗi
+                        }
                     }
+                    if (stale) break;
                     if (r != null && r.ok) ok++; else fail++;
                     if (r != null && r.list != null) merged.addAll(r.list);
                 }
-                if (!sg.equals(sig(a))) {
+                if (stale) {
+                    for (java.util.concurrent.Future<FetchRes> f : fs) f.cancel(true);
+                }
+                if (stale || !sg.equals(sig(a))) {
                     pendingForce = true; // danh sách playlist đã đổi trong lúc tải: bỏ kết quả cũ
                 } else if (merged.isEmpty()) {
                     lastError = "Không tải được danh sách";
                 } else {
                     channels = merged;
+                    channelsSig = sg;
                     if (ok > 0) {
                         loadedAt = System.currentTimeMillis();
                         sp(a).edit().putLong(K_TIME, loadedAt).apply();
@@ -912,7 +970,9 @@ final class NetTvWidget {
 
     // ------------------------------------------------------------------ popup danh sách kênh
     private static void showChannelDialog(final MainActivity a) {
+        if (openDialog != null && openDialog.isShowing()) return; // popup đang hiện: không mở chồng
         final Dialog d = HomeDashboard.createNativeGlassDialog(a);
+        openDialog = d;
 
         LinearLayout panel = HomeDashboard.createModalContainer(a, dp(a, 580));
         LinearLayout headerRow = new LinearLayout(a);
@@ -1113,9 +1173,9 @@ final class NetTvWidget {
         };
     }
 
-    /** Một luồng điều phối việc làm mới; các luồng tải chạy song song, tối đa 4 (1 có sẵn + 3 của người dùng). */
+    /** Một luồng điều phối việc làm mới; các luồng tải chạy song song. Dự phòng gấp đôi (8) để lần tải mới không phải xếp sau link cũ còn treo. */
     private static final ExecutorService REFRESH_POOL = Executors.newSingleThreadExecutor(bgThreads("iptv-refresh"));
-    private static final ExecutorService FETCH_POOL = Executors.newFixedThreadPool(MAX_USER_PLAYLISTS + 1, bgThreads("iptv-fetch"));
+    private static final ExecutorService FETCH_POOL = Executors.newFixedThreadPool((MAX_USER_PLAYLISTS + 1) * 2, bgThreads("iptv-fetch"));
 
     // ------------------------------------------------------------------ logo kênh
     private static final android.util.LruCache<String, Bitmap> LOGOS = new android.util.LruCache<>(96);

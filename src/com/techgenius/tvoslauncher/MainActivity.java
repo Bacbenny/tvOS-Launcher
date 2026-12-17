@@ -618,6 +618,10 @@ public class MainActivity extends Activity {
             return;
         }
         handler.post(this::enforceBootProfilePinIfNeeded);
+        // SPORTS TV: tải lại nếu danh sách playlist đã đổi (vd. sửa trong Cài đặt) hoặc bản đã cũ,
+        // và hiện lại popup kênh khi người dùng vừa bấm Quay lại từ trình phát.
+        NetTvWidget.refreshOnResume(this);
+        NetTvWidget.reopenIfRequested(this);
         // Screensaver & Caffeine Mode: keep screen on when Caffeine Mode is enabled or screensaver is disallowed.
         PowerService.syncCaffeine(this);
         if (PowerService.isCaffeineEnabled(this) || !getSharedPreferences("screensaver", MODE_PRIVATE).getBoolean("allow", true)) {
