@@ -1342,12 +1342,67 @@ final class LocalAdb {
         }
     }
 
+    /** Lệnh dự phòng cho Xiaomi nội địa Android 10+ khi cách đặt Home chuẩn không có hiệu lực. */
+    private static List<String> miHomeEscalationCmds(String pkg) {
+        List<String> l = new ArrayList<>();
+        l.add("pm disable-user --user 0 com.mitv.tvhome");
+        l.add("pm disable-user --user 0 com.android.tv.settings/.system.FallbackHome");
+        l.add("pm disable-user --user 0 com.android.settings/.FallbackHome");
+        l.add("cmd package set-home-activity --user 0 " + pkg + "/.MainActivity");
+        l.add("am start -a android.intent.action.MAIN -c android.intent.category.HOME");
+        return l;
+    }
+
+    /**
+     * Kiểm tra nghiêm ngặt: Home thực sự trỏ về launcher này (và giữ ROLE_HOME trên Android 10+).
+     * Không dùng Perms.isDefaultHome vì hàm đó trả true cả khi chỉ bật Home Fix.
+     */
+    private static boolean homeResolvedToUs(Context c) {
+        try {
+            android.content.Intent home = new android.content.Intent(android.content.Intent.ACTION_MAIN)
+                    .addCategory(android.content.Intent.CATEGORY_HOME);
+            android.content.pm.ResolveInfo ri = c.getPackageManager()
+                    .resolveActivity(home, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+            if (ri == null || ri.activityInfo == null
+                    || !c.getPackageName().equals(ri.activityInfo.packageName)) {
+                return false;
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                android.app.role.RoleManager rm = c.getSystemService(android.app.role.RoleManager.class);
+                if (rm != null && rm.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME)
+                        && !rm.isRoleHeld(android.app.role.RoleManager.ROLE_HOME)) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean waitHomeResolvedToUs(Context c, long timeoutMs) {
+        long end = android.os.SystemClock.elapsedRealtime() + timeoutMs;
+        do {
+            if (homeResolvedToUs(c)) return true;
+            try {
+                Thread.sleep(300L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        } while (android.os.SystemClock.elapsedRealtime() < end);
+        return false;
+    }
+
     static void setDefaultLauncherViaAdb(Context c, Callback cb) {
         new Thread(() -> {
             String pkg = c.getPackageName();
             List<String> cmds = new ArrayList<>();
             // TV Xiaomi nội địa: đánh dấu Setup đã xong trước khi đổi Home.
             boolean miChina = isMiTvChina(c);
+            // Android 9 trở xuống: không có RoleManager, Mi Home hay giành lại Home -> tắt Mi Home + FallbackHome ngay.
+            // Android 10+: thử cách chuẩn trước; chỉ khi không thành mới tắt (xem miHomeEscalationCmds bên dưới).
+            boolean fallbackFirst = miChina && android.os.Build.VERSION.SDK_INT <= android.os.Build.VERSION_CODES.P;
             if (miChina) {
                 cmds.add("settings put global device_provisioned 1");
                 cmds.add("settings put secure user_setup_complete 1");
@@ -1369,10 +1424,14 @@ final class LocalAdb {
 
             // Chỉ tắt FallbackHome sau khi đã đặt launcher này làm Home.
             if (miChina) {
-                cmds.add("pm disable-user --user 0 com.mitv.tvhome");
+                if (fallbackFirst) {
+                    cmds.add("pm disable-user --user 0 com.mitv.tvhome");
+                }
                 cmds.add("am force-stop com.android.tv.settings");
-                cmds.add("pm disable-user --user 0 com.android.tv.settings/.system.FallbackHome");
-                cmds.add("pm disable-user --user 0 com.android.settings/.FallbackHome");
+                if (fallbackFirst) {
+                    cmds.add("pm disable-user --user 0 com.android.tv.settings/.system.FallbackHome");
+                    cmds.add("pm disable-user --user 0 com.android.settings/.FallbackHome");
+                }
                 cmds.add("settings put global disable_back_home_whitelist disable");
                 cmds.add("dumpsys deviceidle whitelist +" + pkg);
                 cmds.add("appops set " + pkg + " RUN_IN_BACKGROUND allow");
@@ -1396,6 +1455,15 @@ final class LocalAdb {
                     runShellCommandsOnHost(c, h, port, cmds, null);
                     portReachable = true;
                     setPaired(c, true);
+                    // Xiaomi nội địa Android 10+: cách chuẩn không ăn thì mới dùng FallbackHome như Android 9.
+                    if (miChina && !fallbackFirst && !waitHomeResolvedToUs(c, 3000L)) {
+                        try {
+                            runShellCommandsOnHost(c, h, port, miHomeEscalationCmds(pkg), null);
+                            waitHomeResolvedToUs(c, 3000L);
+                        } catch (Exception ignored) {
+                            // Giữ nguyên kết quả cách chuẩn; Home Fix bên dưới vẫn là lưới an toàn.
+                        }
+                    }
                     // On Android 11 TVs where the OS still ignores ROLE_HOME, also enable Home Button Fix if Accessibility is ready
                     if (!Perms.isDefaultHome(c)) {
                         ButtonMapper.setHomeFixEnabled(c, true);
