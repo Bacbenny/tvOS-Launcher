@@ -9,7 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Makes tvOS Launcher the TV's default assistant, so the remote's mic button opens its voice search. */
-final class AssistantRole {
+public final class AssistantRole {
 
     private static final String PREFS = "voice_assist";
     private static final String KEY_AUTO_OFF = "auto_off";
@@ -70,7 +70,7 @@ final class AssistantRole {
     }
 
     /** Silent attempt, no UI: called when the service connects and after setup. Off if the user switched back. */
-    static void autoSet(Context c) {
+    public static void autoSet(Context c) {
         if (c == null || isDefault(c)) return;
         if (prefs(c).getBoolean(KEY_AUTO_OFF, false)) return;
         setViaSecureSettings(c);
