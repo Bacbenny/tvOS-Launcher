@@ -569,6 +569,7 @@ public final class ButtonMapper {
 
     private static boolean handleKeyEventInner(Context c, KeyEvent ev) {
         if (ev == null || c == null) return false;
+        VoiceCommands.logVoiceRemoteKey(ev);
         final int code = ev.getKeyCode();
         final int action = ev.getAction();
 

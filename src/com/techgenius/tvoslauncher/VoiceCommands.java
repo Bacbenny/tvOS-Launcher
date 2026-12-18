@@ -40,7 +40,15 @@ final class VoiceCommands {
     static boolean isVoiceKey(KeyEvent ev) {
         if (ev == null) return false;
         if (isVoiceKey(ev.getKeyCode())) return true;
-        if (ev.getKeyCode() != KeyEvent.KEYCODE_F5) return false;
+        // F5 (Linux scan code 63) from a voice remote. Some ROMs deliver it as KEYCODE_UNKNOWN, so
+        // the scan code counts as well as the key code.
+        boolean f5 = ev.getKeyCode() == KeyEvent.KEYCODE_F5
+                || ((ev.getKeyCode() == KeyEvent.KEYCODE_UNKNOWN || ev.getKeyCode() == 0) && ev.getScanCode() == 63);
+        if (!f5) return false;
+        return fromVoiceRemote(ev);
+    }
+
+    static boolean fromVoiceRemote(KeyEvent ev) {
         try {
             android.view.InputDevice d = ev.getDevice();
             String n = d == null ? null : d.getName();
@@ -48,6 +56,17 @@ final class VoiceCommands {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    /** Diagnostic: what the launcher receives from a voice remote ("logcat -s TvosMic"). */
+    static void logVoiceRemoteKey(KeyEvent ev) {
+        try {
+            if (ev != null && fromVoiceRemote(ev)) {
+                android.util.Log.d("TvosMic", "key=" + ev.getKeyCode() + " (" + KeyEvent.keyCodeToString(ev.getKeyCode())
+                        + ") scan=" + ev.getScanCode() + " action=" + ev.getAction()
+                        + " device=" + ev.getDevice().getName());
+            }
+        } catch (Throwable ignored) { }
     }
 
     /** False when the TV has no speech service at all, so the keys are left to the system. */
