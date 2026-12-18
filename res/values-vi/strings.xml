@@ -1746,4 +1746,6 @@
     <string name="text_memory_mode_auto_inactive">Tự động · Đang tắt trên TV này</string>
     <string name="text_memory_mode_on">Bật</string>
     <string name="text_memory_mode_off">Tắt</string>
+    <string name="voice_opening">Đang mở %1$s</string>
+    <string name="voice_searching">Đang tìm %1$s</string>
 </resources>
