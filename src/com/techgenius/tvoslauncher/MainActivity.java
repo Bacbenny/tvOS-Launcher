@@ -4191,7 +4191,7 @@ public class MainActivity extends Activity {
         }
         if (pickerLayer == null && menuLayer == null && moveIndex < 0 && keyboardSearch(ev)) return true;
         if (pickerLayer == null && menuLayer == null && moveIndex < 0 && holdBackSearch(ev)) return true;
-        if (VoiceCommands.isVoiceKey(ev.getKeyCode()) && pickerLayer == null && menuLayer == null && moveIndex < 0) {
+        if (VoiceCommands.isVoiceKey(ev) && pickerLayer == null && menuLayer == null && moveIndex < 0) {
             // The remote's search/mic button: open the search overlay and start listening.
             if (ev.getAction() == KeyEvent.ACTION_UP) VoiceCommands.start(this);
             return true;

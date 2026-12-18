@@ -32,6 +32,24 @@ final class VoiceCommands {
                 || code == KeyEvent.KEYCODE_ASSIST;
     }
 
+    /**
+     * Same, but also the mic button of remotes that send it as an ordinary key. The Xiaomi Bluetooth
+     * voice remote ("小米蓝牙语音遥控器") sends F5; F5 is only treated as the mic when it comes from a
+     * voice remote, so a keyboard's F5 is left alone.
+     */
+    static boolean isVoiceKey(KeyEvent ev) {
+        if (ev == null) return false;
+        if (isVoiceKey(ev.getKeyCode())) return true;
+        if (ev.getKeyCode() != KeyEvent.KEYCODE_F5) return false;
+        try {
+            android.view.InputDevice d = ev.getDevice();
+            String n = d == null ? null : d.getName();
+            return n != null && (n.contains("语音") || n.toLowerCase(Locale.ROOT).contains("voice"));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /** False when the TV has no speech service at all, so the keys are left to the system. */
     static boolean available(Context c) {
         return SpeechRecognizer.isRecognitionAvailable(c)

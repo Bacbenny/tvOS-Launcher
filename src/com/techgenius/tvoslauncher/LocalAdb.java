@@ -1422,6 +1422,17 @@ final class LocalAdb {
             cmds.add("pm set-home-activity --user 0 " + pkg + "/" + MainActivity.class.getName() + " 2>/dev/null");
             cmds.add("pm set-home-activity " + pkg + "/" + MainActivity.class.getName() + " 2>/dev/null");
 
+            // Cùng bước này: bật Trợ năng của launcher để nút mic/search trên remote được xử lý qua Trợ năng
+            // (PowerService -> ButtonMapper -> VoiceCommands). Xiaomi nội địa đã có lệnh tương tự bên dưới.
+            if (!miChina) {
+                setIntentionalRevokeActive(c, false);
+                cmds.add("pm grant " + pkg + " android.permission.WRITE_SECURE_SETTINGS 2>/dev/null");
+                String accNow = Settings.Secure.getString(c.getContentResolver(), "enabled_accessibility_services");
+                cmds.add("settings put secure enabled_accessibility_services '"
+                        + buildCleanAccessibilityServicesList(c, accNow) + "'");
+                cmds.add("settings put secure accessibility_enabled 1");
+            }
+
             // Chỉ tắt FallbackHome sau khi đã đặt launcher này làm Home.
             if (miChina) {
                 if (fallbackFirst) {

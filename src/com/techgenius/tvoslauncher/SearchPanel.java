@@ -1902,7 +1902,7 @@ final class SearchPanel {
         if (sheet != null) {
             return false;
         }
-        if (VoiceCommands.isVoiceKey(k)) {
+        if (VoiceCommands.isVoiceKey(ev)) {
             if (!down && ev.getRepeatCount() == 0) {
                 if (mic != null) mic.requestFocus();
                 hideSoftKeyboard();
