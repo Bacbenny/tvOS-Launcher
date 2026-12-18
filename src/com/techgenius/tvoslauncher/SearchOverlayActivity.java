@@ -148,7 +148,8 @@ public class SearchOverlayActivity extends Activity {
         if (q != null && !q.isEmpty()) {
             search.setQuery(q);
         }
-        if (intent.getBooleanExtra("voice", false) || Intent.ACTION_ASSIST.equals(intent.getAction())) {
+        if (intent.getBooleanExtra("voice", false) || Intent.ACTION_ASSIST.equals(intent.getAction())
+                || "android.intent.action.VOICE_ASSIST".equals(intent.getAction())) {
             if (search.mic != null) search.mic.requestFocus();
             search.listen();
         }

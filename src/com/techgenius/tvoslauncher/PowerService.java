@@ -485,6 +485,7 @@ public class PowerService extends AccessibilityService {
     protected void onServiceConnected() {
         instance = this;
         LocalAdb.onAccessibilityServiceConnected();
+        try { AssistantRole.autoSet(this); } catch (Throwable ignored) { }
         serviceConnectedElapsedMs = SystemClock.elapsedRealtime();
 
         // If "Launch Automatically on System Boot" is enabled and the system just booted,

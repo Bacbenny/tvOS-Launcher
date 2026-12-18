@@ -1421,6 +1421,8 @@ final class LocalAdb {
             cmds.add("cmd package set-home-activity " + pkg + "/" + MainActivity.class.getName() + " 2>/dev/null");
             cmds.add("pm set-home-activity --user 0 " + pkg + "/" + MainActivity.class.getName() + " 2>/dev/null");
             cmds.add("pm set-home-activity " + pkg + "/" + MainActivity.class.getName() + " 2>/dev/null");
+            // The remote's mic button: make this launcher the assistant too.
+            cmds.addAll(AssistantRole.adbCommands(c));
 
             // Chỉ tắt FallbackHome sau khi đã đặt launcher này làm Home.
             if (miChina) {
@@ -1511,6 +1513,11 @@ final class LocalAdb {
             appCtx.getPackageManager().clearPackagePreferredActivities(appCtx.getPackageName());
         } catch (Throwable ignored) { }
 
+        // Back to the TV's own voice assistant before this launcher goes away.
+        final boolean wasAssist = AssistantRole.isDefault(appCtx);
+        AssistantRole.restoreDefault(appCtx);
+        final List<String> assistRestore = AssistantRole.restoreCommands(appCtx, wasAssist);
+
         String pkg = appCtx.getPackageName();
         String existingAcc = "";
         try {
@@ -1571,6 +1578,7 @@ final class LocalAdb {
             if (cleanAccStr.isEmpty()) {
                 cmds.add("settings put secure accessibility_enabled 0");
             }
+            cmds.addAll(assistRestore);
             cmds.add("cmd notification disallow_listener " + pkg + "/" + MediaWatchService.class.getName() + " 2>/dev/null");
             cmds.add("cmd role remove-role-holder --user 0 android.app.role.HOME " + pkg + " 2>/dev/null");
             cmds.add("cmd package clear-package-preferred-activities " + pkg + " 2>/dev/null");
