@@ -53,6 +53,15 @@ public class SearchOverlayActivity extends Activity {
         return inst != null && !inst.isFinishing() && !inst.isDestroyed();
     }
 
+    static void listenActive() {
+        SearchOverlayActivity inst = activeRef != null ? activeRef.get() : null;
+        if (inst != null && inst.search != null && !inst.closing) {
+            inst.runOnUiThread(() -> {
+                if (inst.search != null) inst.search.listen();
+            });
+        }
+    }
+
     public static void dismissActive() {
         SearchOverlayActivity inst = activeRef != null ? activeRef.get() : null;
         if (inst != null && !inst.isFinishing() && !inst.isDestroyed()) {
@@ -139,7 +148,7 @@ public class SearchOverlayActivity extends Activity {
         if (q != null && !q.isEmpty()) {
             search.setQuery(q);
         }
-        if (intent.getBooleanExtra("voice", false)) {
+        if (intent.getBooleanExtra("voice", false) || Intent.ACTION_ASSIST.equals(intent.getAction())) {
             if (search.mic != null) search.mic.requestFocus();
             search.listen();
         }

@@ -1,0 +1,155 @@
+package com.techgenius.tvoslauncher;
+
+import android.content.Context;
+import android.content.Intent;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
+import android.speech.tts.TextToSpeech;
+import android.view.KeyEvent;
+
+import java.text.Normalizer;
+import java.util.Locale;
+import java.util.Map;
+
+/** Voice entry point, local "open app" commands and spoken replies (public Android APIs only). */
+final class VoiceCommands {
+
+    private static final String[] VERBS = {
+            "mở ứng dụng ", "mở app ", "mở ", "bật ", "khởi động ",
+            "open the ", "open ", "launch ", "start "
+    };
+    private static final String[] TAILS = {" lên", " đi", " giúp tôi", " cho tôi", " please"};
+
+    private static TextToSpeech tts;
+    private static boolean ttsReady;
+    private static String pending;
+
+    private VoiceCommands() { }
+
+    static boolean isVoiceKey(int code) {
+        return code == KeyEvent.KEYCODE_SEARCH
+                || code == KeyEvent.KEYCODE_VOICE_ASSIST
+                || code == KeyEvent.KEYCODE_ASSIST;
+    }
+
+    /** False when the TV has no speech service at all, so the keys are left to the system. */
+    static boolean available(Context c) {
+        return SpeechRecognizer.isRecognitionAvailable(c)
+                || new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                        .resolveActivity(c.getPackageManager()) != null;
+    }
+
+    /** Opens the search overlay (or reuses the open search) and starts listening. */
+    static void start(Context c) {
+        if (SearchOverlayActivity.isShowing()) {
+            SearchOverlayActivity.listenActive();
+            return;
+        }
+        MainActivity main = MainActivity.activeInstance;
+        if (main != null && main.resumed && main.search != null) {
+            main.runOnUiThread(() -> {
+                if (main.search != null) main.search.listen();
+            });
+            return;
+        }
+        AllAppsOverlay.dismiss();
+        ControlPanelOverlay.dismiss();
+        ControlPanelOverlay.dismissInputsOverlay();
+        RecentAppsOverlay.dismiss();
+        try {
+            c.startActivity(new Intent(c, SearchOverlayActivity.class)
+                    .putExtra("voice", true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+        } catch (Throwable ignored) { }
+    }
+
+    private static String clean(String s) {
+        return Normalizer.normalize(s, Normalizer.Form.NFC).toLowerCase(Locale.ROOT).trim();
+    }
+
+    /** The name after "mở"/"open", or null when the sentence is not an open command. */
+    static String target(String spoken) {
+        String s = clean(spoken);
+        for (String v : VERBS) {
+            if (s.startsWith(v)) {
+                String name = s.substring(v.length()).trim();
+                return name.isEmpty() ? null : name;
+            }
+        }
+        return null;
+    }
+
+    /** The installed app the command names, or null (not a command, no match, or ambiguous). */
+    static MainActivity.AppEntry match(String spoken, Map<String, MainActivity.AppEntry> apps) {
+        String name = target(spoken);
+        if (name == null || apps == null) return null;
+        MainActivity.AppEntry e = find(name, apps);
+        for (String tail : TAILS) {
+            if (e == null && name.endsWith(tail)) {
+                e = find(name.substring(0, name.length() - tail.length()), apps);
+            }
+        }
+        return e;
+    }
+
+    private static MainActivity.AppEntry find(String name, Map<String, MainActivity.AppEntry> apps) {
+        String want = Search.norm(name);
+        if (want.isEmpty()) return null;
+        MainActivity.AppEntry prefix = null;
+        int prefixes = 0;
+        for (MainActivity.AppEntry e : apps.values()) {
+            if (e == null || e.launch == null || e.label == null || e.key.startsWith("special:")) continue;
+            String label = Search.norm(clean(e.label));
+            String original = e.defaultLabel == null ? label : Search.norm(clean(e.defaultLabel));
+            if (label.equals(want) || original.equals(want)) return e;
+            if (want.length() >= 3 && (label.startsWith(want) || original.startsWith(want))) {
+                prefix = e;
+                prefixes++;
+            }
+        }
+        return prefixes == 1 ? prefix : null;
+    }
+
+    static void speak(Context c, String text) {
+        try {
+            if (tts != null) {
+                if (ttsReady) say(text);
+                else pending = text;
+                return;
+            }
+            Context app = c.getApplicationContext();
+            Locale locale = I18n.locale(c);
+            pending = text;
+            tts = new TextToSpeech(app, status -> {
+                if (tts == null) return;
+                if (status != TextToSpeech.SUCCESS
+                        || tts.setLanguage(locale) < TextToSpeech.LANG_AVAILABLE) {
+                    release();
+                    return;
+                }
+                ttsReady = true;
+                if (pending != null) say(pending);
+                pending = null;
+            });
+        } catch (Throwable ignored) {
+            release();
+        }
+    }
+
+    private static void say(String text) {
+        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "voice");
+    }
+
+    /** Called before listening, so the microphone does not pick up our own reply. */
+    static void silence() {
+        pending = null;
+        if (tts != null && ttsReady) tts.stop();
+    }
+
+    private static void release() {
+        if (tts != null) tts.shutdown();
+        tts = null;
+        ttsReady = false;
+        pending = null;
+    }
+}

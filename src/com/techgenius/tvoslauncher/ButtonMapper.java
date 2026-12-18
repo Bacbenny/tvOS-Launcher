@@ -655,6 +655,14 @@ public final class ButtonMapper {
         String t2 = getTarget(c, activeKeyId, TAP_DOUBLE);
         String t3 = getTarget(c, activeKeyId, TAP_TRIPLE);
         if (t1.isEmpty() && t2.isEmpty() && t3.isEmpty()) {
+            // Unmapped mic / search keys start voice search. A user's own mapping wins.
+            if (VoiceCommands.isVoiceKey(code) && VoiceCommands.available(c)) {
+                if (action == KeyEvent.ACTION_UP) {
+                    final Context appCtx = c.getApplicationContext();
+                    MAIN.post(() -> VoiceCommands.start(appCtx));
+                }
+                return true;
+            }
             return false;
         }
 

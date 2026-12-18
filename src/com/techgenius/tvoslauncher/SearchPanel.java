@@ -627,6 +627,7 @@ final class SearchPanel {
             if (recognizer != null) recognizer.stopListening();
             return;
         }
+        VoiceCommands.silence();
         if (!live) {
             prompt();
             return;
@@ -716,7 +717,7 @@ final class SearchPanel {
             String t = first(b);
             if (closed) return;
             stopped();
-            if (!t.isEmpty()) setQuery(t.toLowerCase());
+            if (!t.isEmpty()) onSpoken(t);
         }
 
         @Override public void onError(int error) {
@@ -743,7 +744,26 @@ final class SearchPanel {
     void onVoice(Intent data) {
         if (data == null) return;
         ArrayList<String> r = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-        if (r != null && !r.isEmpty()) setQuery(r.get(0));
+        if (r != null && !r.isEmpty() && r.get(0) != null) onSpoken(r.get(0).trim());
+    }
+
+    /** A final spoken sentence: open the named app, otherwise search for it. */
+    void onSpoken(String text) {
+        MainActivity.AppEntry e = VoiceCommands.match(text, host.apps());
+        if (e != null) {
+            Runnable open = () -> {
+                VoiceCommands.speak(a, I18n.resourceString(a, R.string.voice_opening, e.label));
+                host.launchApp(null, e);
+            };
+            // Home's launcher already asks for the app PIN; the overlay's does not.
+            if (a instanceof MainActivity) open.run();
+            else PinLock.guardAppLaunch(a, e.pkg, e.label, open);
+            return;
+        }
+        String name = VoiceCommands.target(text);
+        String q = name != null ? name : text.toLowerCase();
+        setQuery(q);
+        VoiceCommands.speak(a, I18n.resourceString(a, R.string.voice_searching, q));
     }
 
     void showQuery() {
@@ -1882,7 +1902,7 @@ final class SearchPanel {
         if (sheet != null) {
             return false;
         }
-        if (k == KeyEvent.KEYCODE_SEARCH || k == KeyEvent.KEYCODE_VOICE_ASSIST) {
+        if (VoiceCommands.isVoiceKey(k)) {
             if (!down && ev.getRepeatCount() == 0) {
                 if (mic != null) mic.requestFocus();
                 hideSoftKeyboard();
