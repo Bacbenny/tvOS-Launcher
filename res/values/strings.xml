@@ -1768,4 +1768,6 @@
     <string name="text_memory_mode_auto_inactive">Auto · Off on this TV</string>
     <string name="text_memory_mode_on">On</string>
     <string name="text_memory_mode_off">Off</string>
+    <string name="voice_opening">Opening %1$s</string>
+    <string name="voice_searching">Searching for %1$s</string>
 </resources>
