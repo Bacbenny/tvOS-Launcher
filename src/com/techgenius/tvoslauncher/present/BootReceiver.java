@@ -145,7 +145,7 @@ public class BootReceiver extends BroadcastReceiver {
                 || (Intent.ACTION_USER_PRESENT.equals(a) && SystemClock.elapsedRealtime() < 150_000L);
 
         if (isBootEvent || Intent.ACTION_MY_PACKAGE_REPLACED.equals(a)) {
-            try { AssistantRole.autoSet(context); } catch (Throwable ignored) { }
+            try { com.techgenius.tvoslauncher.AssistantRole.autoSet(context); } catch (Throwable ignored) { }
         }
 
         if (!isBootEvent && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(a)) {
