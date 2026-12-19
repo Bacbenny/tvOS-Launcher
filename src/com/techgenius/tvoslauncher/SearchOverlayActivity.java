@@ -53,6 +53,20 @@ public class SearchOverlayActivity extends Activity {
         return inst != null && !inst.isFinishing() && !inst.isDestroyed();
     }
 
+    static boolean isListeningActive() {
+        SearchOverlayActivity inst = activeRef != null ? activeRef.get() : null;
+        return inst != null && inst.search != null && !inst.closing && inst.search.listening;
+    }
+
+    static void stopActive() {
+        SearchOverlayActivity inst = activeRef != null ? activeRef.get() : null;
+        if (inst != null && inst.search != null && !inst.closing) {
+            inst.runOnUiThread(() -> {
+                if (inst.search != null) inst.search.stopListen();
+            });
+        }
+    }
+
     static void listenActive() {
         SearchOverlayActivity inst = activeRef != null ? activeRef.get() : null;
         if (inst != null && inst.search != null && !inst.closing) {

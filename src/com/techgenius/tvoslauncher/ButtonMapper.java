@@ -658,9 +658,11 @@ public final class ButtonMapper {
         if (t1.isEmpty() && t2.isEmpty() && t3.isEmpty()) {
             // Unmapped mic / search keys start voice search. A user's own mapping wins.
             if (VoiceCommands.isVoiceKey(ev) && VoiceCommands.available(c)) {
-                if (action == KeyEvent.ACTION_UP) {
+                if (action == KeyEvent.ACTION_DOWN && ev.getRepeatCount() == 0) {
                     final Context appCtx = c.getApplicationContext();
-                    MAIN.post(() -> VoiceCommands.start(appCtx));
+                    MAIN.post(() -> VoiceCommands.keyDown(appCtx));
+                } else if (action == KeyEvent.ACTION_UP) {
+                    MAIN.post(VoiceCommands::keyUp);
                 }
                 return true;
             }

@@ -659,6 +659,11 @@ final class SearchPanel {
         }
     }
 
+    /** Ends the current dictation early; what was heard so far is still processed. */
+    void stopListen() {
+        if (listening && recognizer != null) recognizer.stopListening();
+    }
+
     void onMicPermission(boolean granted) {
         if (granted) listen();
         else prompt();
@@ -667,14 +672,20 @@ final class SearchPanel {
     Intent speechIntent() {
         boolean isTr = I18n.isTr(a);
         String langTag = I18n.locale(a).toLanguageTag();
-        return new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        Intent speech = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
-                .putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", new String[]{isTr || I18n.isRtl(a) || "vi".equals(I18n.locale(a).getLanguage()) ? "en-US" : "hi-IN"})
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, a.getPackageName())
                 .putExtra(RecognizerIntent.EXTRA_PROMPT, I18n.resourceString(a, R.string.text_say_a_movie_show_or_app));
+        // A second language makes the recognizer mishear Vietnamese words as English ("mở" as "my"),
+        // so Vietnamese is recognized on its own.
+        if (!"vi".equals(I18n.locale(a).getLanguage())) {
+            speech.putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES",
+                    new String[]{isTr || I18n.isRtl(a) ? "en-US" : "hi-IN"});
+        }
+        return speech;
     }
 
     void prompt() {
@@ -1929,10 +1940,12 @@ final class SearchPanel {
             return false;
         }
         if (VoiceCommands.isVoiceKey(ev)) {
-            if (!down && ev.getRepeatCount() == 0) {
+            if (down && ev.getRepeatCount() == 0) {
                 if (mic != null) mic.requestFocus();
                 hideSoftKeyboard();
-                listen();
+                VoiceCommands.keyDown(a);
+            } else if (!down) {
+                VoiceCommands.keyUp();
             }
             return true;
         }

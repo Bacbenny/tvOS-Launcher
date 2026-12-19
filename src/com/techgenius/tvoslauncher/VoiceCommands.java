@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
+import android.os.SystemClock;
 import android.speech.tts.TextToSpeech;
 import android.view.KeyEvent;
 
@@ -18,7 +19,15 @@ final class VoiceCommands {
             "mở ứng dụng ", "mở app ", "mở ", "bật ", "khởi động ",
             "open the ", "open ", "launch ", "start "
     };
+    // The recognizer often hears the Vietnamese "mở" as the English "my" (or "mơ"/"mờ").
+    // Only used to open an installed app, never to rewrite a search.
+    private static final String[] HOMOPHONES = {"my ", "mơ ", "mờ "};
     private static final String[] TAILS = {" lên", " đi", " giúp tôi", " cho tôi", " please"};
+
+    // Hold to talk: a press shorter than this keeps listening (tap to start, tap again to stop).
+    private static final long HOLD_MS = 450L;
+    private static long downAt;
+    private static boolean ignoreUp;
 
     private static TextToSpeech tts;
     private static boolean ttsReady;
@@ -100,6 +109,43 @@ final class VoiceCommands {
         } catch (Throwable ignored) { }
     }
 
+    private static boolean listeningNow() {
+        if (SearchOverlayActivity.isListeningActive()) return true;
+        MainActivity main = MainActivity.activeInstance;
+        return main != null && main.search != null && main.search.listening;
+    }
+
+    private static void stopNow() {
+        SearchOverlayActivity.stopActive();
+        MainActivity main = MainActivity.activeInstance;
+        if (main != null && main.search != null) {
+            main.runOnUiThread(() -> {
+                if (main.search != null) main.search.stopListen();
+            });
+        }
+    }
+
+    /** The mic button went down: start listening, or stop if it was already listening. */
+    static void keyDown(Context c) {
+        if (listeningNow()) {
+            stopNow();
+            ignoreUp = true;
+            return;
+        }
+        ignoreUp = false;
+        downAt = SystemClock.uptimeMillis();
+        start(c);
+    }
+
+    /** The mic button came up: after a real hold, stop listening and handle what was said. */
+    static void keyUp() {
+        if (ignoreUp) {
+            ignoreUp = false;
+            return;
+        }
+        if (SystemClock.uptimeMillis() - downAt >= HOLD_MS && listeningNow()) stopNow();
+    }
+
     private static String clean(String s) {
         return Normalizer.normalize(s, Normalizer.Form.NFC).toLowerCase(Locale.ROOT).trim();
     }
@@ -116,9 +162,21 @@ final class VoiceCommands {
         return null;
     }
 
+    private static String homophoneTarget(String spoken) {
+        String s = clean(spoken);
+        for (String v : HOMOPHONES) {
+            if (s.startsWith(v)) {
+                String name = s.substring(v.length()).trim();
+                return name.isEmpty() ? null : name;
+            }
+        }
+        return null;
+    }
+
     /** The installed app the command names, or null (not a command, no match, or ambiguous). */
     static MainActivity.AppEntry match(String spoken, Map<String, MainActivity.AppEntry> apps) {
         String name = target(spoken);
+        if (name == null) name = homophoneTarget(spoken);
         if (name == null || apps == null) return null;
         MainActivity.AppEntry e = find(name, apps);
         for (String tail : TAILS) {
