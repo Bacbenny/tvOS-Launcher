@@ -1748,4 +1748,5 @@
     <string name="text_memory_mode_off">Tắt</string>
     <string name="voice_opening">Đang mở %1$s</string>
     <string name="voice_searching">Đang tìm %1$s</string>
+    <string name="voice_error_audio">Không mở được micro. Bấm micro để thử lại.</string>
 </resources>
