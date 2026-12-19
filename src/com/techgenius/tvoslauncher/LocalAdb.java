@@ -1409,6 +1409,9 @@ final class LocalAdb {
                 cmds.add("settings put secure tv_user_setup_complete 1");
                 cmds.add("pm clear-preferred-activities com.android.tv.settings");
                 cmds.add("pm clear-preferred-activities com.android.settings");
+                // Giọng nói: dịch vụ nhận dạng Google (Katniss) cần được cấp quyền micro, nếu không sẽ báo lỗi AudioRecord.
+                cmds.add("pm grant " + c.getPackageName() + " android.permission.RECORD_AUDIO");
+                cmds.add("pm grant com.google.android.katniss android.permission.RECORD_AUDIO");
             }
             // Remove stock home role holders first (fixes Android 11 TVs where add-role-holder fails if stock holds it)
             for (String stockPkg : Perms.getStockTvHomePackages()) {

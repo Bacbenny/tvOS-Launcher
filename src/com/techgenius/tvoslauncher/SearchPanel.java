@@ -158,6 +158,8 @@ final class SearchPanel {
     ImageView sourcesBtn;
     GradientDrawable sourcesBg;
     SpeechRecognizer recognizer;
+    private int retries;
+    private boolean retrying;
     boolean listening, heard;
     boolean suppressTextWatch;
     int gen;
@@ -627,6 +629,8 @@ final class SearchPanel {
             if (recognizer != null) recognizer.stopListening();
             return;
         }
+        if (!retrying) retries = 0;
+        retrying = false;
         VoiceCommands.silence();
         if (!live) {
             prompt();
@@ -637,10 +641,13 @@ final class SearchPanel {
             return;
         }
         try {
-            if (recognizer == null) {
-                recognizer = SpeechRecognizer.createSpeechRecognizer(a);
-                recognizer.setRecognitionListener(new Dictation());
+            // A fresh recognizer for every attempt: a reused one can get stuck after an error.
+            if (recognizer != null) {
+                recognizer.destroy();
+                recognizer = null;
             }
+            recognizer = SpeechRecognizer.createSpeechRecognizer(a);
+            recognizer.setRecognitionListener(new Dictation());
             listening = true;
             heard = false;
             paintMic();
@@ -663,7 +670,7 @@ final class SearchPanel {
         return new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
-                .putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", new String[]{isTr || I18n.isRtl(a) ? "en-US" : "hi-IN"})
+                .putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", new String[]{isTr || I18n.isRtl(a) || "vi".equals(I18n.locale(a).getLanguage()) ? "en-US" : "hi-IN"})
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, a.getPackageName())
@@ -722,8 +729,25 @@ final class SearchPanel {
 
         @Override public void onError(int error) {
             if (closed) return;
+            android.util.Log.w("VoiceSearch", "recognizer error " + error);
             boolean wasHeard = heard;
             stopped();
+            boolean transientError = error == SpeechRecognizer.ERROR_CLIENT
+                    || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+                    || error == SpeechRecognizer.ERROR_SERVER
+                    || error == SpeechRecognizer.ERROR_AUDIO
+                    || error == SpeechRecognizer.ERROR_NETWORK
+                    || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT;
+            if (!wasHeard && transientError && retries < 1) {
+                // One automatic retry with a fresh recognizer before showing an error.
+                retries++;
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                    if (closed || listening) return;
+                    retrying = true;
+                    listen();
+                }, 500L);
+                return;
+            }
             if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
                     || (!wasHeard && (error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_SERVER
                     || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY))) {
@@ -731,6 +755,8 @@ final class SearchPanel {
             } else if (!wasHeard) {
                 queryEdit.setHint(error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
                         ? I18n.resourceString(a, R.string.text_voice_needs_the_internet)
+                        : error == SpeechRecognizer.ERROR_AUDIO
+                        ? I18n.resourceString(a, R.string.voice_error_audio)
                         : I18n.resourceString(a, R.string.text_didn_t_catch_that_press_the_mic_to_try_a));
             }
         }
