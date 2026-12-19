@@ -670,6 +670,21 @@ final class SearchPanel {
                 .putExtra(RecognizerIntent.EXTRA_PROMPT, I18n.resourceString(a, R.string.text_say_a_movie_show_or_app));
     }
 
+    /** The mic button was released after a hold: stop recording and handle what was said. */
+    void stopListen() {
+        if (listening && recognizer != null) {
+            try { recognizer.stopListening(); } catch (Throwable ignored) { }
+        }
+    }
+
+    /** Leaving the screen while dictating: drop the recording without searching. */
+    void cancelListen() {
+        if (recognizer != null) {
+            try { recognizer.cancel(); } catch (Throwable ignored) { }
+        }
+        if (listening) stopped();
+    }
+
     void prompt() {
         if (!voice) {
             host.toast(I18n.resourceString(a, R.string.text_voice_input_isn_t_available_on_this_tv));
