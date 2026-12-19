@@ -1241,6 +1241,73 @@ final class NetTvWidget {
         a.startActivity(new Intent(a, IptvPlayerActivity.class));
     }
 
+    // ------------------------------------------------------------------ lệnh giọng nói
+    /** Tên đã chuẩn hóa, bỏ đuôi chất lượng ("hd", "fhd", "4k"...) để "VTV1 HD" khớp với câu nói "VTV 1". */
+    private static String voiceKey(String name) {
+        String k = Search.norm(name == null ? "" : name);
+        boolean cut = true;
+        while (cut) {
+            cut = false;
+            for (String q : new String[]{"fhd", "uhd", "4k", "hd", "sd"}) {
+                if (k.length() > q.length() + 2 && k.endsWith(q)) {
+                    k = k.substring(0, k.length() - q.length());
+                    cut = true;
+                }
+            }
+        }
+        return k;
+    }
+
+    /**
+     * Kênh khớp với tên nói ("vtv 1", "htv9"...), hoặc null khi không có kênh nào / có nhiều kênh
+     * khớp mơ hồ. Chỉ tìm trong danh sách đã tải, nên trả null khi widget chưa nạp playlist.
+     */
+    static Channel findByVoice(String spoken) {
+        List<Channel> all = channels;
+        if (spoken == null || all == null || all.isEmpty()) return null;
+        String want = voiceKey(spoken);
+        if (want.isEmpty()) return null;
+        Channel exact = null, prefix = null;
+        int prefixes = 0;
+        boolean wantEndsDigit = Character.isDigit(want.charAt(want.length() - 1));
+        for (Channel c : all) {
+            if (c == null || c.name == null || c.url == null || isUpcoming(c)) continue;
+            String k = voiceKey(c.name);
+            if (k.equals(want)) {
+                if (exact == null) exact = c; // trùng tên giữa nhiều nguồn: lấy kênh đầu tiên
+                continue;
+            }
+            if (want.length() >= 3 && k.startsWith(want)) {
+                // "vtv1" không được khớp nhầm "vtv10"
+                if (wantEndsDigit && Character.isDigit(k.charAt(want.length()))) continue;
+                prefix = c;
+                prefixes++;
+            }
+        }
+        if (exact != null) return exact;
+        return prefixes == 1 ? prefix : null;
+    }
+
+    /** Phát kênh bằng trình phát tích hợp (dùng được từ overlay tìm kiếm, không cần MainActivity). */
+    static boolean playByVoice(Context c, Channel ch) {
+        if (c == null || ch == null || ch.url == null) return false;
+        List<Channel> playable = new ArrayList<>();
+        int idx = 0;
+        for (Channel x : channels) {
+            if (x == null || isUpcoming(x)) continue;
+            if (x.url != null && x.url.equals(ch.url)) idx = playable.size();
+            playable.add(x);
+        }
+        if (playable.isEmpty()) playable.add(ch);
+        IptvPlayerActivity.setPlaylist(playable, idx);
+        try {
+            c.startActivity(new Intent(c, IptvPlayerActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return true;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
     private static void playChannel(final MainActivity a, final Channel ch) {
         if (isUpcoming(ch)) {
             Toast.makeText(a, "Trận chưa bắt đầu, chưa có luồng phát", Toast.LENGTH_SHORT).show();

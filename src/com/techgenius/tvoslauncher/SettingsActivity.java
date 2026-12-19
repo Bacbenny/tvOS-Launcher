@@ -1292,6 +1292,12 @@ public class SettingsActivity extends Activity {
                     SceneHome.setSearchShortcutEnabled(this, next);
                     refreshAll();
                 });
+        row(I18n.resourceString(SettingsActivity.this, R.string.voice_youtube_app_title),
+                () -> VoiceCommands.youtubeChoiceLabel(this),
+                () -> {
+                    VoiceCommands.cycleYoutubeChoice(this);
+                    refreshAll();
+                });
         twoLineRow(I18n.resourceString(SettingsActivity.this, R.string.settings_searchable_apps_title),
                 () -> I18n.resourceString(SettingsActivity.this, R.string.settings_searchable_apps_sub),
                 () -> openSubMenu("search_apps"));

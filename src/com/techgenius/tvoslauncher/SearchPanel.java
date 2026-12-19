@@ -784,8 +784,55 @@ final class SearchPanel {
         if (r != null && !r.isEmpty() && r.get(0) != null) onSpoken(r.get(0).trim());
     }
 
+    /**
+     * "Mở kênh VTV1": plays a channel of the IPTV playlists. Any failure only means "not handled", so
+     * a bug in a voice command can never take the launcher down: the sentence is searched instead.
+     */
+    private boolean voiceChannel(String text) {
+        try {
+            String channelName = VoiceCommands.channelTarget(text);
+            if (channelName == null) return false;
+            NetTvWidget.Channel ch = NetTvWidget.findByVoice(channelName);
+            android.util.Log.i("VoiceSearch", "heard='" + text + "' channel='" + channelName
+                    + "' match=" + (ch == null ? "none" : ch.name));
+            if (ch != null && NetTvWidget.playByVoice(a, ch)) {
+                VoiceCommands.speak(a, I18n.resourceString(a, R.string.voice_opening, ch.name));
+                host.onExternalLaunched();
+                return true;
+            }
+        } catch (Throwable t) {
+            android.util.Log.w("VoiceSearch", "channel command failed", t);
+        }
+        return false;
+    }
+
+    /** "Phát nhạc trẻ" opens YouTube / TizenTube; a question goes to the assistant. Same safety net. */
+    private boolean voiceVideoOrQuestion(String text) {
+        try {
+            String video = VoiceCommands.videoTarget(text);
+            if (video != null && VoiceCommands.playVideo(a, video)) {
+                VoiceCommands.speak(a, I18n.resourceString(a, R.string.voice_searching, video));
+                host.onExternalLaunched();
+                return true;
+            }
+            if (VoiceCommands.isQuestion(text)) {
+                if (VoiceCommands.askAssistant(a, text)) {
+                    host.onExternalLaunched();
+                } else {
+                    setQuery(text.toLowerCase());
+                    VoiceCommands.speak(a, I18n.resourceString(a, R.string.voice_no_assistant));
+                }
+                return true;
+            }
+        } catch (Throwable t) {
+            android.util.Log.w("VoiceSearch", "video/question command failed", t);
+        }
+        return false;
+    }
+
     /** A final spoken sentence: open the named app, otherwise search for it. */
     void onSpoken(String text) {
+        if (voiceChannel(text)) return;
         MainActivity.AppEntry e = VoiceCommands.match(text, host.apps());
         android.util.Log.i("VoiceSearch", "heard='" + text + "' apps=" + (host.apps() == null ? -1 : host.apps().size())
                 + " match=" + (e == null ? "none" : e.pkg));
@@ -799,6 +846,7 @@ final class SearchPanel {
             else PinLock.guardAppLaunch(a, e.pkg, e.label, open);
             return;
         }
+        if (voiceVideoOrQuestion(text)) return;
         String name = VoiceCommands.target(text);
         String q = name != null ? name : text.toLowerCase();
         setQuery(q);

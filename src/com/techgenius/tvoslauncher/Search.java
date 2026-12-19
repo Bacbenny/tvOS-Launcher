@@ -554,7 +554,8 @@ final class Search {
 
     static boolean isYouTubePackage(String pkg) {
         if (pkg == null) return false;
-        return pkg.equals("com.google.android.youtube.tv")
+        return pkg.equals("io.gh.reisxd.tizentube.cobalt")
+                || pkg.equals("com.google.android.youtube.tv")
                 || pkg.equals("com.google.android.youtube")
                 || pkg.equals("org.smarttube.stable")
                 || pkg.equals("com.liskovsoft.smarttubetv.beta")
@@ -562,6 +563,7 @@ final class Search {
     }
 
     private static final String[][] KNOWN_SEARCH_APPS = {
+        {"io.gh.reisxd.tizentube.cobalt", "YouTube", "https://www.youtube.com/results?search_query="},
         {"com.google.android.youtube.tv", "YouTube", "https://www.youtube.com/results?search_query="},
         {"com.google.android.youtube", "YouTube", "https://www.youtube.com/results?search_query="},
         {"org.smarttube.stable", "SmartTube", "https://www.youtube.com/results?search_query="},

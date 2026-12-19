@@ -1,7 +1,11 @@
 package com.techgenius.tvoslauncher;
 
+import android.app.SearchManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.net.Uri;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.os.SystemClock;
@@ -9,6 +13,8 @@ import android.speech.tts.TextToSpeech;
 import android.view.KeyEvent;
 
 import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -18,6 +24,42 @@ final class VoiceCommands {
     private static final String[] VERBS = {
             "mở ứng dụng ", "mở app ", "mở ", "bật ", "khởi động ",
             "open the ", "open ", "launch ", "start "
+    };
+    // "Mở kênh VTV1": the word "kênh"/"channel" is required, so "mở" alone still means an app.
+    private static final String[] CHANNEL_PHRASES = {
+            "mở kênh số ", "mở kênh ", "xem kênh số ", "xem kênh ", "bật kênh số ", "bật kênh ",
+            "cho tôi xem kênh ", "cho xem kênh ", "chuyển sang kênh số ", "chuyển sang kênh ",
+            "chuyển qua kênh ", "chuyển đến kênh ", "chuyển kênh số ", "chuyển kênh ",
+            "open channel ", "watch channel ", "play channel ", "switch to channel "
+    };
+    // "Phát nhạc trẻ", "xem video mèo": a play verb followed by a video word is a YouTube search.
+    private static final String[] PLAY_VERBS = {
+            "cho tôi xem ", "cho tôi nghe ", "cho xem ", "cho nghe ", "mở ", "phát ", "bật ", "xem ", "nghe ",
+            "play ", "watch ", "listen to "
+    };
+    private static final String[] VIDEO_WORDS = {
+            "nhạc", "bài hát", "ca khúc", "karaoke", "remix", "mv", "video", "clip", "vlog",
+            "hoạt hình", "lofi", "bolero", "rap", "liveshow", "music", "song", "songs"
+    };
+    // The two YouTube apps this launcher speaks to: TizenTube, and Google's own YouTube.
+    private static final String TIZENTUBE = "io.gh.reisxd.tizentube.cobalt";
+    private static final String[] OFFICIAL_YOUTUBE = {"com.google.android.youtube.tv", "com.google.android.youtube"};
+    static final String YT_AUTO = "auto", YT_TIZENTUBE = "tizentube", YT_OFFICIAL = "youtube";
+    private static final String PREFS = "tvos_voice";
+    private static final String KEY_YOUTUBE = "youtube_app";
+
+    // "Thời tiết hôm nay", "mấy giờ rồi": a question is handed to the TV's assistant, not searched.
+    private static final String[] QUESTION_PHRASES = {
+            "thời tiết", "mấy giờ", "bao nhiêu", "là gì", "là ai", "tại sao", "vì sao", "như thế nào",
+            "ở đâu", "khi nào", "nhiệt độ", "tỷ giá", "giá vàng", "ngày mấy", "thứ mấy",
+            "weather", "what time", "how much", "how many", "what is", "what's", "who is", "why",
+            "where is", "when is", "temperature"
+    };
+    // Never an assistant: this launcher, and the vendor's own system apps.
+    private static final String[] NOT_ASSISTANTS = {
+            "android", "com.xiaomi.mitv.settings", "com.xiaomi.mitv.remotecontroller.service",
+            "com.xiaomi.mitv.tvplayer", "com.mitv.tvhome", "com.xiaomi.voicecontrol",
+            "com.xiaomi.mitv.karaoke.service"
     };
     // The recognizer often hears the Vietnamese "mở" as the English "my" (or "mơ"/"mờ").
     // Only used to open an installed app, never to rewrite a search.
@@ -162,6 +204,137 @@ final class VoiceCommands {
             }
         }
         return null;
+    }
+
+    /** The channel name after "mở kênh"/"open channel", or null when the sentence is not a channel command. */
+    static String channelTarget(String spoken) {
+        String s = clean(spoken);
+        for (String v : CHANNEL_PHRASES) {
+            if (!s.startsWith(v)) continue;
+            String name = s.substring(v.length()).trim();
+            boolean cut = true;
+            while (cut && !name.isEmpty()) {
+                cut = false;
+                for (String tail : TAILS) {
+                    if (name.endsWith(tail)) {
+                        name = name.substring(0, name.length() - tail.length()).trim();
+                        cut = true;
+                    }
+                }
+            }
+            return name.isEmpty() ? null : name;
+        }
+        return null;
+    }
+
+    /** The YouTube query ("nhạc trẻ", "video mèo"...) of a play-music/video command, or null. */
+    static String videoTarget(String spoken) {
+        String s = clean(spoken);
+        for (String v : PLAY_VERBS) {
+            if (!s.startsWith(v)) continue;
+            String rest = s.substring(v.length()).trim();
+            boolean video = false;
+            for (String w : VIDEO_WORDS) {
+                if (rest.equals(w) || rest.startsWith(w + " ")) {
+                    video = true;
+                    break;
+                }
+            }
+            if (!video) continue;
+            boolean cut = true;
+            while (cut && !rest.isEmpty()) {
+                cut = false;
+                for (String tail : TAILS) {
+                    if (rest.endsWith(tail)) {
+                        rest = rest.substring(0, rest.length() - tail.length()).trim();
+                        cut = true;
+                    }
+                }
+            }
+            return rest.isEmpty() ? null : rest;
+        }
+        return null;
+    }
+
+    static String youtubeChoice(Context c) {
+        String v = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_YOUTUBE, YT_AUTO);
+        return YT_TIZENTUBE.equals(v) || YT_OFFICIAL.equals(v) ? v : YT_AUTO;
+    }
+
+    /** Settings row: Auto, then TizenTube, then YouTube, then Auto again. */
+    static void cycleYoutubeChoice(Context c) {
+        String cur = youtubeChoice(c);
+        String next = YT_AUTO.equals(cur) ? YT_TIZENTUBE : YT_TIZENTUBE.equals(cur) ? YT_OFFICIAL : YT_AUTO;
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_YOUTUBE, next).apply();
+    }
+
+    static String youtubeChoiceLabel(Context c) {
+        String v = youtubeChoice(c);
+        if (YT_TIZENTUBE.equals(v)) return "TizenTube";
+        if (YT_OFFICIAL.equals(v)) return "YouTube";
+        return I18n.resourceString(c, R.string.voice_youtube_auto);
+    }
+
+    /** The YouTube apps in the order they are tried: the chosen one first, the other as fallback. */
+    private static List<String> youtubeOrder(Context c) {
+        List<String> order = new ArrayList<>();
+        if (YT_OFFICIAL.equals(youtubeChoice(c))) {
+            for (String p : OFFICIAL_YOUTUBE) order.add(p);
+            order.add(TIZENTUBE);
+        } else {
+            order.add(TIZENTUBE);
+            for (String p : OFFICIAL_YOUTUBE) order.add(p);
+        }
+        return order;
+    }
+
+    /** Opens the query in TizenTube or YouTube (whichever is chosen and installed); false when neither is. */
+    static boolean playVideo(Context c, String query) {
+        if (c == null || query == null || query.isEmpty()) return false;
+        String url = "https://www.youtube.com/results?search_query=" + Uri.encode(query);
+        for (String pkg : youtubeOrder(c)) {
+            if (Suggestions.installed(c, pkg) && Suggestions.start(c, Suggestions.view(url, pkg))) return true;
+        }
+        return false;
+    }
+
+    /** True for a spoken question (weather, time, prices...), unless it starts as an explicit search. */
+    static boolean isQuestion(String spoken) {
+        String s = clean(spoken);
+        if (s.startsWith("tìm ") || s.startsWith("search ")) return false;
+        String padded = " " + s + " ";
+        for (String q : QUESTION_PHRASES) {
+            if (padded.contains(" " + q + " ")) return true;
+        }
+        return false;
+    }
+
+    /** Hands the question to an installed assistant / web-search handler; false when there is none. */
+    static boolean askAssistant(Context c, String question) {
+        if (c == null || question == null || question.isEmpty()) return false;
+        PackageManager pm = c.getPackageManager();
+        String[] actions = {RecognizerIntent.ACTION_WEB_SEARCH, Intent.ACTION_WEB_SEARCH};
+        for (String action : actions) {
+            Intent base = new Intent(action).putExtra(SearchManager.QUERY, question);
+            List<ResolveInfo> hits;
+            try {
+                hits = pm.queryIntentActivities(base, 0);
+            } catch (Throwable t) {
+                continue;
+            }
+            for (ResolveInfo ri : hits) {
+                if (ri.activityInfo == null) continue;
+                String pkg = ri.activityInfo.packageName;
+                if (pkg == null || pkg.equals(c.getPackageName()) || isNotAssistant(pkg)) continue;
+                if (Suggestions.start(c, new Intent(base).setPackage(pkg))) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isNotAssistant(String pkg) {
+        for (String p : NOT_ASSISTANTS) if (p.equals(pkg)) return true;
+        return false;
     }
 
     private static String homophoneTarget(String spoken) {
