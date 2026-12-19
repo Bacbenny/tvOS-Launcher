@@ -660,10 +660,14 @@ final class SearchPanel {
     Intent speechIntent() {
         boolean isTr = I18n.isTr(a);
         String langTag = I18n.locale(a).toLanguageTag();
+        // Vietnamese: the second language is English (app and film names), not the default Hindi.
+        boolean vi = langTag.startsWith("vi");
+        android.util.Log.d("TvosMic", "speech language=" + langTag);
         return new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
-                .putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", new String[]{isTr || I18n.isRtl(a) ? "en-US" : "hi-IN"})
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, langTag)
+                .putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", new String[]{isTr || vi || I18n.isRtl(a) ? "en-US" : "hi-IN"})
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, a.getPackageName())
