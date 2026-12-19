@@ -1770,4 +1770,5 @@
     <string name="text_memory_mode_off">Off</string>
     <string name="voice_opening">Opening %1$s</string>
     <string name="voice_searching">Searching for %1$s</string>
+    <string name="voice_error_audio">The microphone could not be opened. Press the mic to try again.</string>
 </resources>
