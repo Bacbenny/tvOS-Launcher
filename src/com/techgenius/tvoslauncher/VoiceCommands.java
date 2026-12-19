@@ -8,6 +8,8 @@ import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.speech.tts.TextToSpeech;
 import android.view.KeyEvent;
@@ -65,11 +67,22 @@ final class VoiceCommands {
     // Only used to open an installed app, never to rewrite a search.
     private static final String[] HOMOPHONES = {"my ", "mơ ", "mờ ", "mo ", "mow ", "more ", "mà "};
     private static final String[] TAILS = {" lên", " đi", " giúp tôi", " cho tôi", " please"};
+    // "Tìm phim Avatar", "xem phim Avatar", "search for dune": the verb is not part of the title.
+    private static final String[] SEARCH_VERBS = {
+            "cho tôi xem ", "cho xem ", "tìm kiếm ", "tra cứu ", "tìm ", "xem ",
+            "search for ", "look up ", "show me ", "search ", "find ", "watch "
+    };
+    private static final String[] SEARCH_NOUNS = {"bộ phim ", "phim ", "movie ", "film ", "show "};
 
     // Hold to talk: a press shorter than this keeps listening (tap to start, tap again to stop).
     private static final long HOLD_MS = 450L;
-    private static long downAt;
-    private static boolean ignoreUp;
+    private static volatile long downAt;
+    private static volatile boolean ignoreUp;
+
+    // The reply engine is freed after a minute of silence: it is only needed right after a command.
+    private static final long TTS_IDLE_MS = 60_000L;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final Runnable IDLE_RELEASE = VoiceCommands::release;
 
     private static TextToSpeech tts;
     private static boolean ttsReady;
@@ -129,7 +142,17 @@ final class VoiceCommands {
 
     /** Opens the search overlay (or reuses the open search) and starts listening. */
     static void start(Context c) {
-        if (SearchOverlayActivity.isShowing()) {
+        start(c, false);
+    }
+
+    private static void start(Context c, boolean retried) {
+        if (SearchOverlayActivity.isClosing() && !retried) {
+            // The overlay is fading out and would swallow the press: start again once it is gone.
+            final Context app = c.getApplicationContext();
+            MAIN.postDelayed(() -> start(app, true), 260L);
+            return;
+        }
+        if (SearchOverlayActivity.isShowing() && !SearchOverlayActivity.isClosing()) {
             SearchOverlayActivity.listenActive();
             return;
         }
@@ -256,6 +279,73 @@ final class VoiceCommands {
         return null;
     }
 
+    /**
+     * What to search for after a spoken sentence that is not a command: the opening verb
+     * ("tìm", "xem phim", "search for") and a trailing "đi"/"please" are dropped. Anything else is
+     * searched as it was said.
+     */
+    static String searchQuery(String spoken) {
+        if (spoken == null) return "";
+        String original = spoken.toLowerCase(Locale.ROOT).trim();
+        String s = clean(spoken);
+        String rest = null;
+        String open = target(spoken);
+        if (open != null) {
+            rest = open;
+        } else {
+            for (String v : SEARCH_VERBS) {
+                if (!s.startsWith(v)) continue;
+                rest = s.substring(v.length()).trim();
+                for (String n : SEARCH_NOUNS) {
+                    if (rest.startsWith(n)) {
+                        rest = rest.substring(n.length()).trim();
+                        break;
+                    }
+                }
+                break;
+            }
+        }
+        if (rest == null) return original;
+        boolean cut = true;
+        while (cut && !rest.isEmpty()) {
+            cut = false;
+            for (String tail : TAILS) {
+                if (rest.endsWith(tail)) {
+                    rest = rest.substring(0, rest.length() - tail.length()).trim();
+                    cut = true;
+                }
+            }
+        }
+        return rest.isEmpty() ? original : rest;
+    }
+
+    /**
+     * Picks the best of the recognizer's alternatives. The first one is used unless it is plain
+     * text while a later one is a clear command (an installed app, a channel), which is how a
+     * misheard "mở" is recovered without rewriting searches.
+     */
+    static String pickBest(List<String> alternatives, Map<String, MainActivity.AppEntry> apps) {
+        if (alternatives == null) return "";
+        String first = null;
+        for (String a : alternatives) {
+            if (a == null || a.trim().isEmpty()) continue;
+            if (first == null) first = a.trim();
+        }
+        if (first == null) return "";
+        if (isCommand(first, apps)) return first;
+        for (String a : alternatives) {
+            if (a == null || a.trim().isEmpty() || a.trim().equals(first)) continue;
+            String t = a.trim();
+            if (channelTarget(t) != null || (target(t) != null && match(t, apps) != null)) return t;
+        }
+        return first;
+    }
+
+    private static boolean isCommand(String spoken, Map<String, MainActivity.AppEntry> apps) {
+        return channelTarget(spoken) != null || videoTarget(spoken) != null || isQuestion(spoken)
+                || match(spoken, apps) != null;
+    }
+
     static String youtubeChoice(Context c) {
         String v = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_YOUTUBE, YT_AUTO);
         return YT_TIZENTUBE.equals(v) || YT_OFFICIAL.equals(v) ? v : YT_AUTO;
@@ -288,14 +378,21 @@ final class VoiceCommands {
         return order;
     }
 
-    /** Opens the query in TizenTube or YouTube (whichever is chosen and installed); false when neither is. */
-    static boolean playVideo(Context c, String query) {
-        if (c == null || query == null || query.isEmpty()) return false;
+    /**
+     * The intent that opens the query in TizenTube or YouTube (whichever is chosen and installed), or
+     * null when neither is. Its package is the app to ask the PIN for, if that app is locked.
+     */
+    static Intent videoIntent(Context c, String query) {
+        if (c == null || query == null || query.isEmpty()) return null;
         String url = "https://www.youtube.com/results?search_query=" + Uri.encode(query);
         for (String pkg : youtubeOrder(c)) {
-            if (Suggestions.installed(c, pkg) && Suggestions.start(c, Suggestions.view(url, pkg))) return true;
+            if (!Suggestions.installed(c, pkg)) continue;
+            Intent i = Suggestions.view(url, pkg);
+            try {
+                if (c.getPackageManager().resolveActivity(i, 0) != null) return i;
+            } catch (Throwable ignored) { }
         }
-        return false;
+        return null;
     }
 
     /** True for a spoken question (weather, time, prices...), unless it starts as an explicit search. */
@@ -309,9 +406,9 @@ final class VoiceCommands {
         return false;
     }
 
-    /** Hands the question to an installed assistant / web-search handler; false when there is none. */
-    static boolean askAssistant(Context c, String question) {
-        if (c == null || question == null || question.isEmpty()) return false;
+    /** The intent that hands the question to an installed assistant / web-search handler, or null. */
+    static Intent assistantIntent(Context c, String question) {
+        if (c == null || question == null || question.isEmpty()) return null;
         PackageManager pm = c.getPackageManager();
         String[] actions = {RecognizerIntent.ACTION_WEB_SEARCH, Intent.ACTION_WEB_SEARCH};
         for (String action : actions) {
@@ -326,10 +423,10 @@ final class VoiceCommands {
                 if (ri.activityInfo == null) continue;
                 String pkg = ri.activityInfo.packageName;
                 if (pkg == null || pkg.equals(c.getPackageName()) || isNotAssistant(pkg)) continue;
-                if (Suggestions.start(c, new Intent(base).setPackage(pkg))) return true;
+                return new Intent(base).setPackage(pkg);
             }
         }
-        return false;
+        return null;
     }
 
     private static boolean isNotAssistant(String pkg) {
@@ -355,6 +452,10 @@ final class VoiceCommands {
         if (name == null || apps == null) return null;
         // After a misheard verb, only an exact app name counts, so a search is never hijacked.
         boolean exactOnly = target(spoken) == null;
+        // "Bật nhạc" / "mở nhạc trẻ" mean play music, not an app whose name merely starts with "nhạc".
+        if (!exactOnly && videoTarget(spoken) != null && !name.startsWith("video") && !name.startsWith("clip")) {
+            exactOnly = true;
+        }
         MainActivity.AppEntry e = find(name, apps, exactOnly);
         for (String tail : TAILS) {
             if (e == null && name.endsWith(tail)) {
@@ -410,6 +511,8 @@ final class VoiceCommands {
 
     private static void say(String text) {
         tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "voice");
+        MAIN.removeCallbacks(IDLE_RELEASE);
+        MAIN.postDelayed(IDLE_RELEASE, TTS_IDLE_MS);
     }
 
     /** Called before listening, so the microphone does not pick up our own reply. */
@@ -419,6 +522,7 @@ final class VoiceCommands {
     }
 
     private static void release() {
+        MAIN.removeCallbacks(IDLE_RELEASE);
         if (tts != null) tts.shutdown();
         tts = null;
         ttsReady = false;

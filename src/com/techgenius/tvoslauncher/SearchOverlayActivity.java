@@ -53,6 +53,12 @@ public class SearchOverlayActivity extends Activity {
         return inst != null && !inst.isFinishing() && !inst.isDestroyed();
     }
 
+    /** True while the overlay is fading out: a mic press then has to wait for the next overlay. */
+    static boolean isClosing() {
+        SearchOverlayActivity inst = activeRef != null ? activeRef.get() : null;
+        return inst != null && inst.closing && !inst.isDestroyed();
+    }
+
     static boolean isListeningActive() {
         SearchOverlayActivity inst = activeRef != null ? activeRef.get() : null;
         return inst != null && inst.search != null && !inst.closing && inst.search.listening;
@@ -271,6 +277,13 @@ public class SearchOverlayActivity extends Activity {
         }
         finish();
         overridePendingTransition(0, 0);
+    }
+
+    @Override
+    protected void onPause() {
+        // Leaving the overlay (Home, another app) must not leave the microphone open in the background.
+        if (search != null) search.cancelListen();
+        super.onPause();
     }
 
     @Override

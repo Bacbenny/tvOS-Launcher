@@ -689,6 +689,8 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         resumed = false;
+        // Leaving Home while dictating must not leave the microphone open (or open an app from the background).
+        if (search != null) search.cancelListen();
         if (ambientShowcase && (android.os.SystemClock.uptimeMillis() - ambientEnterTime > 1000L)) {
             exitAmbientShowcase();
         }
@@ -744,6 +746,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        try { releaseSearch(); } catch (Throwable ignored) { }
         AllAppsOverlay.dismiss();
         PinLock.dismissActive();
         if (activeInstance == this) activeInstance = null;

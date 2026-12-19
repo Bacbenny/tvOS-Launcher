@@ -161,6 +161,21 @@ final class SearchPanel {
     private int retries;
     private boolean retrying;
     boolean listening, heard;
+    // The user ended the dictation (or it was cancelled): an error after that is not retried.
+    private boolean stopRequested;
+    // Bumped on every start and cancel, so a retry scheduled earlier never restarts the microphone.
+    private int listenGen;
+    private String lastPartial = "";
+    private String pendingPartial;
+    private boolean partialQueued;
+    private static final long PARTIAL_MS = 300L;
+    private final Runnable applyPartial = () -> {
+        partialQueued = false;
+        String t = pendingPartial;
+        pendingPartial = null;
+        if (this.closed || !this.listening || t == null || t.isEmpty()) return;
+        setQuery(t.toLowerCase());
+    };
     boolean suppressTextWatch;
     int gen;
     String failed;
@@ -626,11 +641,14 @@ final class SearchPanel {
 
     void listen() {
         if (listening) {
+            stopRequested = true;
             if (recognizer != null) recognizer.stopListening();
             return;
         }
         if (!retrying) retries = 0;
         retrying = false;
+        stopRequested = false;
+        listenGen++;
         VoiceCommands.silence();
         if (!live) {
             prompt();
@@ -650,6 +668,8 @@ final class SearchPanel {
             recognizer.setRecognitionListener(new Dictation());
             listening = true;
             heard = false;
+            lastPartial = "";
+            pendingPartial = null;
             paintMic();
             showQuery();
             recognizer.startListening(speechIntent());
@@ -661,7 +681,22 @@ final class SearchPanel {
 
     /** Ends the current dictation early; what was heard so far is still processed. */
     void stopListen() {
-        if (listening && recognizer != null) recognizer.stopListening();
+        if (listening && recognizer != null) {
+            stopRequested = true;
+            recognizer.stopListening();
+        }
+    }
+
+    /** Drops the dictation without handling what was heard: the screen is being left. */
+    void cancelListen() {
+        listenGen++;
+        stopRequested = true;
+        retrying = false;
+        if (!listening) return;
+        try {
+            if (recognizer != null) recognizer.cancel();
+        } catch (Throwable ignored) { }
+        stopped();
     }
 
     void onMicPermission(boolean granted) {
@@ -676,7 +711,7 @@ final class SearchPanel {
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                 .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, a.getPackageName())
                 .putExtra(RecognizerIntent.EXTRA_PROMPT, I18n.resourceString(a, R.string.text_say_a_movie_show_or_app));
         // A second language makes the recognizer mishear Vietnamese words as English ("mở" as "my"),
@@ -704,6 +739,9 @@ final class SearchPanel {
 
     void stopped() {
         listening = false;
+        partialQueued = false;
+        pendingPartial = null;
+        host.handler().removeCallbacks(applyPartial);
         if (mic != null) mic.animate().scaleX(mic.isFocused() ? 1.1f : 1f).scaleY(mic.isFocused() ? 1.1f : 1f).setDuration(150).start();
         paintMic();
         showQuery();
@@ -725,63 +763,105 @@ final class SearchPanel {
 
         @Override public void onPartialResults(Bundle b) {
             String t = first(b);
-            if (!t.isEmpty() && !closed) {
-                heard = true;
-                setQuery(t.toLowerCase());
+            if (t.isEmpty() || closed || !listening) return;
+            heard = true;
+            lastPartial = t;
+            // Partials arrive many times a second: show the latest one a few times a second only.
+            pendingPartial = t;
+            if (!partialQueued) {
+                partialQueued = true;
+                host.handler().postDelayed(applyPartial, PARTIAL_MS);
             }
         }
 
         @Override public void onResults(Bundle b) {
-            String t = first(b);
-            if (closed) return;
+            if (closed || !listening) return;
+            String t = VoiceCommands.pickBest(all(b), host.apps());
             stopped();
             if (!t.isEmpty()) onSpoken(t);
+            else queryEdit.setHint(I18n.resourceString(a, R.string.text_didn_t_catch_that_press_the_mic_to_try_a));
         }
 
         @Override public void onError(int error) {
-            if (closed) return;
+            if (closed || !listening) return;
             android.util.Log.w("VoiceSearch", "recognizer error " + error);
             boolean wasHeard = heard;
+            String partial = lastPartial;
+            boolean userStopped = stopRequested;
             stopped();
+
+            boolean noSpeech = error == SpeechRecognizer.ERROR_NO_MATCH
+                    || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
+            boolean net = error == SpeechRecognizer.ERROR_NETWORK
+                    || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT;
+            boolean serverSide = error == SpeechRecognizer.ERROR_SERVER
+                    || error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED;
+
+            // Something was heard but the final result never came: act on the last partial text, so a
+            // command such as "mở YouTube" is not lost.
+            if (wasHeard && partial.length() >= 2 && (noSpeech || net || serverSide)) {
+                onSpoken(partial);
+                return;
+            }
+
             boolean transientError = error == SpeechRecognizer.ERROR_CLIENT
                     || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
-                    || error == SpeechRecognizer.ERROR_SERVER
                     || error == SpeechRecognizer.ERROR_AUDIO
-                    || error == SpeechRecognizer.ERROR_NETWORK
-                    || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT;
-            if (!wasHeard && transientError && retries < 1) {
+                    || net || serverSide;
+            if (!wasHeard && !userStopped && transientError && retries < 1) {
                 // One automatic retry with a fresh recognizer before showing an error.
                 retries++;
-                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
-                    if (closed || listening) return;
+                final int token = listenGen;
+                host.handler().postDelayed(() -> {
+                    if (closed || listening || token != listenGen) return;
                     retrying = true;
                     listen();
                 }, 500L);
                 return;
             }
-            if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
-                    || (!wasHeard && (error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_SERVER
-                    || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY))) {
-                prompt();
-            } else if (!wasHeard) {
-                queryEdit.setHint(error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
-                        ? I18n.resourceString(a, R.string.text_voice_needs_the_internet)
-                        : error == SpeechRecognizer.ERROR_AUDIO
-                        ? I18n.resourceString(a, R.string.voice_error_audio)
-                        : I18n.resourceString(a, R.string.text_didn_t_catch_that_press_the_mic_to_try_a));
+            if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                if (a.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    listen(); // asks for the permission again
+                } else {
+                    prompt();
+                }
+                return;
             }
+            if (wasHeard) { // show what was heard so far, and search for it
+                if (!partial.isEmpty()) setQuery(partial.toLowerCase());
+                return;
+            }
+            if (!userStopped && (error == SpeechRecognizer.ERROR_CLIENT || serverSide
+                    || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY)) {
+                prompt();
+                return;
+            }
+            int hint;
+            if (net) hint = R.string.text_voice_needs_the_internet;
+            else if (error == SpeechRecognizer.ERROR_AUDIO) hint = R.string.voice_error_audio;
+            else if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED
+                    || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) hint = R.string.voice_error_language;
+            else if (error == SpeechRecognizer.ERROR_TOO_MANY_REQUESTS) hint = R.string.voice_error_busy;
+            else hint = R.string.text_didn_t_catch_that_press_the_mic_to_try_a;
+            queryEdit.setHint(I18n.resourceString(a, hint));
         }
 
         String first(Bundle b) {
             ArrayList<String> r = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
             return r == null || r.isEmpty() || r.get(0) == null ? "" : r.get(0).trim();
         }
+
+        ArrayList<String> all(Bundle b) {
+            ArrayList<String> r = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+            return r == null ? new ArrayList<>() : r;
+        }
     }
 
     void onVoice(Intent data) {
         if (data == null) return;
         ArrayList<String> r = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-        if (r != null && !r.isEmpty() && r.get(0) != null) onSpoken(r.get(0).trim());
+        String t = VoiceCommands.pickBest(r, host.apps());
+        if (!t.isEmpty()) onSpoken(t);
     }
 
     /**
@@ -806,18 +886,40 @@ final class SearchPanel {
         return false;
     }
 
+    /** Starts an app the voice command chose, after the app's PIN when it is locked. */
+    private void launchGuarded(Intent intent, String reply) {
+        final String pkg = intent.getPackage();
+        String name = pkg == null ? "" : pkg;
+        try {
+            PackageManager pm = a.getPackageManager();
+            name = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
+        } catch (Throwable ignored) { }
+        final String label = name;
+        PinLock.guardAppLaunch(a, pkg, label, () -> {
+            if (Suggestions.start(a, intent)) {
+                if (reply != null) VoiceCommands.speak(a, reply);
+                host.onExternalLaunched();
+            } else {
+                host.toast(I18n.resourceString(a, R.string.message_cannot_open_app, label));
+            }
+        });
+    }
+
     /** "Phát nhạc trẻ" opens YouTube / TizenTube; a question goes to the assistant. Same safety net. */
     private boolean voiceVideoOrQuestion(String text) {
         try {
             String video = VoiceCommands.videoTarget(text);
-            if (video != null && VoiceCommands.playVideo(a, video)) {
-                VoiceCommands.speak(a, I18n.resourceString(a, R.string.voice_searching, video));
-                host.onExternalLaunched();
-                return true;
+            if (video != null) {
+                Intent yt = VoiceCommands.videoIntent(a, video);
+                if (yt != null) {
+                    launchGuarded(yt, I18n.resourceString(a, R.string.voice_searching, video));
+                    return true;
+                }
             }
             if (VoiceCommands.isQuestion(text)) {
-                if (VoiceCommands.askAssistant(a, text)) {
-                    host.onExternalLaunched();
+                Intent assistant = VoiceCommands.assistantIntent(a, text);
+                if (assistant != null) {
+                    launchGuarded(assistant, null);
                 } else {
                     setQuery(text.toLowerCase());
                     VoiceCommands.speak(a, I18n.resourceString(a, R.string.voice_no_assistant));
@@ -847,8 +949,7 @@ final class SearchPanel {
             return;
         }
         if (voiceVideoOrQuestion(text)) return;
-        String name = VoiceCommands.target(text);
-        String q = name != null ? name : text.toLowerCase();
+        String q = VoiceCommands.searchQuery(text);
         setQuery(q);
         VoiceCommands.speak(a, I18n.resourceString(a, R.string.voice_searching, q));
     }
@@ -871,7 +972,8 @@ final class SearchPanel {
         if (q().length() < 2) activeTab = TAB_ALL;
         render();
         String q = q();
-        if (q.length() >= 2 && ((Search.titlesEnabled(a) && !cache.containsKey(q.toLowerCase()))
+        // Not while dictating: the half-heard words are neither searched nor sent over the network.
+        if (!listening && q.length() >= 2 && ((Search.titlesEnabled(a) && !cache.containsKey(q.toLowerCase()))
                 || !inAppCache.containsKey(q.toLowerCase()))) {
             host.handler().postDelayed(fetch, DEBOUNCE_MS);
         }
@@ -2122,6 +2224,8 @@ final class SearchPanel {
 
     void release() {
         closed = true;
+        listenGen++;
+        host.handler().removeCallbacks(applyPartial);
         hideSoftKeyboard();
         if (recognizer != null) {
             recognizer.destroy();
