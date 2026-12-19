@@ -21,7 +21,7 @@ final class VoiceCommands {
     };
     // The recognizer often hears the Vietnamese "mở" as the English "my" (or "mơ"/"mờ").
     // Only used to open an installed app, never to rewrite a search.
-    private static final String[] HOMOPHONES = {"my ", "mơ ", "mờ "};
+    private static final String[] HOMOPHONES = {"my ", "mơ ", "mờ ", "mo ", "mow ", "more ", "mà "};
     private static final String[] TAILS = {" lên", " đi", " giúp tôi", " cho tôi", " please"};
 
     // Hold to talk: a press shorter than this keeps listening (tap to start, tap again to stop).
@@ -147,7 +147,9 @@ final class VoiceCommands {
     }
 
     private static String clean(String s) {
-        return Normalizer.normalize(s, Normalizer.Form.NFC).toLowerCase(Locale.ROOT).trim();
+        // Recognizers sometimes add punctuation ("mở, YouTube."): treat it as a space.
+        return Normalizer.normalize(s, Normalizer.Form.NFC).toLowerCase(Locale.ROOT)
+                .replaceAll("[,.!?;:]", " ").replaceAll("\\s+", " ").trim();
     }
 
     /** The name after "mở"/"open", or null when the sentence is not an open command. */
@@ -178,16 +180,18 @@ final class VoiceCommands {
         String name = target(spoken);
         if (name == null) name = homophoneTarget(spoken);
         if (name == null || apps == null) return null;
-        MainActivity.AppEntry e = find(name, apps);
+        // After a misheard verb, only an exact app name counts, so a search is never hijacked.
+        boolean exactOnly = target(spoken) == null;
+        MainActivity.AppEntry e = find(name, apps, exactOnly);
         for (String tail : TAILS) {
             if (e == null && name.endsWith(tail)) {
-                e = find(name.substring(0, name.length() - tail.length()), apps);
+                e = find(name.substring(0, name.length() - tail.length()), apps, exactOnly);
             }
         }
         return e;
     }
 
-    private static MainActivity.AppEntry find(String name, Map<String, MainActivity.AppEntry> apps) {
+    private static MainActivity.AppEntry find(String name, Map<String, MainActivity.AppEntry> apps, boolean exactOnly) {
         String want = Search.norm(name);
         if (want.isEmpty()) return null;
         MainActivity.AppEntry prefix = null;
@@ -197,7 +201,7 @@ final class VoiceCommands {
             String label = Search.norm(clean(e.label));
             String original = e.defaultLabel == null ? label : Search.norm(clean(e.defaultLabel));
             if (label.equals(want) || original.equals(want)) return e;
-            if (want.length() >= 3 && (label.startsWith(want) || original.startsWith(want))) {
+            if (!exactOnly && want.length() >= 3 && (label.startsWith(want) || original.startsWith(want))) {
                 prefix = e;
                 prefixes++;
             }

@@ -787,6 +787,8 @@ final class SearchPanel {
     /** A final spoken sentence: open the named app, otherwise search for it. */
     void onSpoken(String text) {
         MainActivity.AppEntry e = VoiceCommands.match(text, host.apps());
+        android.util.Log.i("VoiceSearch", "heard='" + text + "' apps=" + (host.apps() == null ? -1 : host.apps().size())
+                + " match=" + (e == null ? "none" : e.pkg));
         if (e != null) {
             Runnable open = () -> {
                 VoiceCommands.speak(a, I18n.resourceString(a, R.string.voice_opening, e.label));
