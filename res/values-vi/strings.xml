@@ -1749,4 +1749,7 @@
     <string name="voice_opening">Đang mở %1$s</string>
     <string name="voice_searching">Đang tìm %1$s</string>
     <string name="voice_error_audio">Không mở được micro. Bấm micro để thử lại.</string>
+    <string name="voice_youtube_app_title">Giọng nói: ứng dụng YouTube</string>
+    <string name="voice_youtube_auto">Tự động (TizenTube, rồi YouTube)</string>
+    <string name="voice_no_assistant">Máy không có trợ lý nào để trả lời câu này</string>
 </resources>
