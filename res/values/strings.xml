@@ -1771,4 +1771,7 @@
     <string name="voice_opening">Opening %1$s</string>
     <string name="voice_searching">Searching for %1$s</string>
     <string name="voice_error_audio">The microphone could not be opened. Press the mic to try again.</string>
+    <string name="voice_youtube_app_title">Voice: YouTube app</string>
+    <string name="voice_youtube_auto">Auto (TizenTube, then YouTube)</string>
+    <string name="voice_no_assistant">This TV has no assistant to answer that</string>
 </resources>
