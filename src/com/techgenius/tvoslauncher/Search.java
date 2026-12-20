@@ -562,8 +562,15 @@ final class Search {
                 || pkg.equals("com.teamsmart.videomanager.tv");
     }
 
+    /** TizenTube and the two official YouTube apps: the same catalogue, shown as one row. */
+    static boolean isYoutubeFamily(String pkg) {
+        return pkg != null && (pkg.equals("io.gh.reisxd.tizentube.cobalt")
+                || pkg.equals("com.google.android.youtube.tv")
+                || pkg.equals("com.google.android.youtube"));
+    }
+
     private static final String[][] KNOWN_SEARCH_APPS = {
-        {"io.gh.reisxd.tizentube.cobalt", "YouTube", "https://www.youtube.com/results?search_query="},
+        {"io.gh.reisxd.tizentube.cobalt", "TizenTube", "https://www.youtube.com/results?search_query="},
         {"com.google.android.youtube.tv", "YouTube", "https://www.youtube.com/results?search_query="},
         {"com.google.android.youtube", "YouTube", "https://www.youtube.com/results?search_query="},
         {"org.smarttube.stable", "SmartTube", "https://www.youtube.com/results?search_query="},
@@ -782,23 +789,28 @@ final class Search {
 
         // 1) Direct YouTube / SmartTube in-app results when any enabled YouTube/SmartTube app is installed
         List<AppSearchEntry> ytApps = new ArrayList<>();
-        String[] ytPkgs = {
-            "com.google.android.youtube.tv",
-            "org.smarttube.stable",
-            "com.liskovsoft.smarttubetv.beta",
-            "com.teamsmart.videomanager.tv",
-            "com.google.android.youtube"
-        };
-        Set<String> seenYtLabels = new HashSet<>();
-        for (String pkg : ytPkgs) {
+        // TizenTube, YouTube and YouTube (phone) show the same results: one row for the family, from
+        // the app chosen in Settings (Auto = TizenTube first), else the first one that is installed
+        // and enabled. SmartTube is a different app and keeps its own row.
+        for (String pkg : VoiceCommands.youtubeOrder(c)) {
             if (Suggestions.installed(c, pkg) && isSearchAppEnabled(c, pkg)) {
-                String lbl = resolveAppLabel(pm, pkg, pkg.contains("smart") ? "SmartTube" : "YouTube");
-                if (seenYtLabels.add(lbl.toLowerCase(Locale.ROOT))) {
-                    AppSearchEntry e = new AppSearchEntry();
-                    e.pkg = pkg;
-                    e.label = lbl;
-                    ytApps.add(e);
-                }
+                String fallback = pkg.contains("tizentube") ? "TizenTube" : "YouTube";
+                String lbl = resolveAppLabel(pm, pkg, fallback);
+                if (pkg.contains("tizentube") && !lbl.toLowerCase(Locale.ROOT).contains("tizen")) lbl = "TizenTube";
+                AppSearchEntry e = new AppSearchEntry();
+                e.pkg = pkg;
+                e.label = lbl;
+                ytApps.add(e);
+                break;
+            }
+        }
+        for (String pkg : new String[]{"org.smarttube.stable", "com.liskovsoft.smarttubetv.beta", "com.teamsmart.videomanager.tv"}) {
+            if (Suggestions.installed(c, pkg) && isSearchAppEnabled(c, pkg)) {
+                AppSearchEntry e = new AppSearchEntry();
+                e.pkg = pkg;
+                e.label = resolveAppLabel(pm, pkg, "SmartTube");
+                ytApps.add(e);
+                break;  // the stable and beta builds are the same app
             }
         }
         if (!ytApps.isEmpty()) {
@@ -831,6 +843,8 @@ final class Search {
 
             String myPkg = c.getPackageName();
             Set<String> seenKeys = new HashSet<>();
+            boolean ytFamilyDone = false;
+            for (InAppResult existing : out) if (isYoutubeFamily(existing.pkg)) ytFamilyDone = true;
 
             for (android.app.SearchableInfo si : searchables) {
                 if (out.size() >= maxTotal || si == null) continue;
@@ -846,6 +860,8 @@ final class Search {
                 }
                 // Respect user's Searchable Apps toggle (excludes Play Store, MX Player, Calendar, App Manager by default)
                 if (!isSearchAppEnabled(c, pkg)) continue;
+                // One YouTube row only: skip the provider of another YouTube-family app when one has results.
+                if (isYoutubeFamily(pkg) && ytFamilyDone) continue;
                 // Avoid duplicating YouTube if Innertube already returned richer YouTube results for this pkg
                 if (isYouTubePackage(pkg)) {
                     boolean alreadyHasYt = false;
@@ -916,6 +932,9 @@ final class Search {
                         try { cur.close(); } catch (Throwable ignored) { }
                     }
                 }
+                if (isYoutubeFamily(pkg)) {
+                    for (InAppResult existing : out) if (pkg.equals(existing.pkg)) ytFamilyDone = true;
+                }
             }
         } catch (Throwable ignored) { }
         return out;
@@ -938,7 +957,8 @@ final class Search {
             Locale loc = I18n.locale(c);
             JSONObject client = new JSONObject();
             client.put("clientName", "WEB");
-            client.put("clientVersion", "2.20241101.00.00");
+            client.put("clientVersion", "2.20250401.01.00");
+            client.put("gl", loc != null && loc.getCountry() != null && !loc.getCountry().isEmpty() ? loc.getCountry() : "VN");
             client.put("hl", loc != null && loc.getLanguage() != null && !loc.getLanguage().isEmpty() ? loc.getLanguage() : "en");
             JSONObject ctxObj = new JSONObject();
             ctxObj.put("client", client);
@@ -950,7 +970,10 @@ final class Search {
             try (java.io.OutputStream os = conn.getOutputStream()) {
                 os.write(payload);
             }
-            if (conn.getResponseCode() != 200) return out;
+            if (conn.getResponseCode() != 200) {
+                android.util.Log.w("TvHome", "youtube search: HTTP " + conn.getResponseCode());
+                return out;
+            }
             StringBuilder sb = new StringBuilder();
             try (java.io.BufferedReader br = new java.io.BufferedReader(
                     new java.io.InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8), 8192)) {
@@ -1005,7 +1028,8 @@ final class Search {
                     out.add(r);
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            android.util.Log.w("TvHome", "youtube search failed: " + t);
         } finally {
             if (conn != null) conn.disconnect();
         }

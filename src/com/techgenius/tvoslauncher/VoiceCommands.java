@@ -190,25 +190,63 @@ final class VoiceCommands {
         }
     }
 
+    // The button was released (after a hold) before listening had started, e.g. while the search
+    // overlay was still opening: the search screen stops as soon as it is listening.
+    private static volatile long earlyReleaseAt;
+
+    /** True once after a hold was released before listening began (valid for a few seconds). */
+    static boolean consumeEarlyRelease() {
+        long t = earlyReleaseAt;
+        earlyReleaseAt = 0;
+        return t > 0 && SystemClock.uptimeMillis() - t < 4000L;
+    }
+
+    static void clearEarlyRelease() {
+        earlyReleaseAt = 0;
+    }
+
+    // True while the mic button is held down. The search screen keeps listening (restarting the
+    // recognizer when it ends on a pause) until the button is released. Expires after 45 s in case
+    // a key-up is ever lost.
+    private static volatile boolean held;
+
+    static boolean isHeld() {
+        return held && SystemClock.uptimeMillis() - downAt < 45_000L;
+    }
+
+    static void holdDown() {
+        held = true;
+        downAt = SystemClock.uptimeMillis();
+    }
+
+    static void holdUp() {
+        held = false;
+    }
+
     /** The mic button went down: start listening, or stop if it was already listening. */
     static void keyDown(Context c) {
+        earlyReleaseAt = 0;
         if (listeningNow()) {
+            held = false;
             stopNow();
             ignoreUp = true;
             return;
         }
         ignoreUp = false;
-        downAt = SystemClock.uptimeMillis();
+        holdDown();
         start(c);
     }
 
     /** The mic button came up: after a real hold, stop listening and handle what was said. */
     static void keyUp() {
+        held = false;
         if (ignoreUp) {
             ignoreUp = false;
             return;
         }
-        if (SystemClock.uptimeMillis() - downAt >= HOLD_MS && listeningNow()) stopNow();
+        if (SystemClock.uptimeMillis() - downAt < HOLD_MS) return;
+        if (listeningNow()) stopNow();
+        else earlyReleaseAt = SystemClock.uptimeMillis();
     }
 
     private static String clean(String s) {
@@ -366,7 +404,7 @@ final class VoiceCommands {
     }
 
     /** The YouTube apps in the order they are tried: the chosen one first, the other as fallback. */
-    private static List<String> youtubeOrder(Context c) {
+    static List<String> youtubeOrder(Context c) {
         List<String> order = new ArrayList<>();
         if (YT_OFFICIAL.equals(youtubeChoice(c))) {
             for (String p : OFFICIAL_YOUTUBE) order.add(p);

@@ -624,7 +624,7 @@ final class SearchPanel {
 
     void listen() {
         if (listening) {
-            if (recognizer != null) recognizer.stopListening();
+            stopListen();
             return;
         }
         VoiceCommands.silence();
@@ -636,20 +636,79 @@ final class SearchPanel {
             a.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
             return;
         }
+        accum.setLength(0);
         try {
-            if (recognizer == null) {
-                recognizer = SpeechRecognizer.createSpeechRecognizer(a);
-                recognizer.setRecognitionListener(new Dictation());
-            }
-            listening = true;
-            heard = false;
-            paintMic();
-            showQuery();
-            recognizer.startListening(speechIntent());
+            startSession(true);
         } catch (Exception e) {
             stopped();
             prompt();
         }
+    }
+
+    /** Text already recognized in earlier sessions of the same button hold. */
+    final StringBuilder accum = new StringBuilder();
+    boolean restartPending;
+    final Runnable restartRun = () -> {
+        if (!restartPending) return;
+        restartPending = false;
+        if (closed || !listening) return;
+        if (!VoiceCommands.isHeld()) {
+            finalizeHeld();
+            return;
+        }
+        try {
+            startSession(false);
+        } catch (Exception e) {
+            finalizeHeld();
+        }
+    };
+
+    /**
+     * One recognizer session. A fresh recognizer each time: reusing one after a result/error is what
+     * made the mic fail every other time (ERROR_RECOGNIZER_BUSY / ERROR_CLIENT on the TV's recognizer).
+     */
+    void startSession(boolean fresh) {
+        if (recognizer != null) {
+            try { recognizer.destroy(); } catch (Throwable ignored) { }
+            recognizer = null;
+        }
+        recognizer = SpeechRecognizer.createSpeechRecognizer(a);
+        recognizer.setRecognitionListener(new Dictation());
+        listening = true;
+        heard = false;
+        ready = false;
+        stopRequested = false;
+        pendingStop = false;
+        restartPending = false;
+        host.handler().removeCallbacks(forceStop);
+        host.handler().removeCallbacks(finishGuard);
+        host.handler().removeCallbacks(restartRun);
+        paintMic();
+        showQuery();
+        recognizer.startListening(speechIntent());
+        // The button was already released while the search screen was opening.
+        if (fresh && VoiceCommands.consumeEarlyRelease()) stopListen();
+    }
+
+    /** The recognizer ended on a pause while the button is still held: keep the text, listen again. */
+    void restartHeld() {
+        ready = false;
+        pendingStop = false;
+        restartPending = true;
+        host.handler().removeCallbacks(restartRun);
+        host.handler().postDelayed(restartRun, 150);
+    }
+
+    /** The button was released between two sessions: search what was recognized so far. */
+    void finalizeHeld() {
+        restartPending = false;
+        host.handler().removeCallbacks(restartRun);
+        String full = accum.toString().trim();
+        accum.setLength(0);
+        try { if (recognizer != null) recognizer.cancel(); } catch (Throwable ignored) { }
+        stopped();
+        if (!full.isEmpty()) onSpoken(full);
+        else queryEdit.setHint(I18n.resourceString(a, R.string.text_didn_t_catch_that_press_the_mic_to_try_a));
     }
 
     void onMicPermission(boolean granted) {
@@ -663,7 +722,7 @@ final class SearchPanel {
         // Vietnamese: the second language is English (app and film names), not the default Hindi.
         boolean vi = langTag.startsWith("vi");
         android.util.Log.d("TvosMic", "speech language=" + langTag);
-        return new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        Intent speech = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, langTag)
@@ -672,17 +731,107 @@ final class SearchPanel {
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, a.getPackageName())
                 .putExtra(RecognizerIntent.EXTRA_PROMPT, I18n.resourceString(a, R.string.text_say_a_movie_show_or_app));
+        if (VoiceCommands.isHeld()) {
+            // Held to talk: a pause to think must not end the sentence (some recognizers ignore these).
+            speech.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L)
+                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L)
+                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 10000L);
+        }
+        return speech;
+    }
+
+    private static final long HOLD_MS = 450L;
+    private long voiceDownAt;
+    private boolean voiceIgnoreUp;
+    /** The recognizer said it is ready for speech (stopping earlier only produces an error). */
+    boolean ready;
+    /** stopListen() was called for this session: a following ERROR_CLIENT is not a failure. */
+    boolean stopRequested;
+
+    void voiceKeyDown() {
+        if (closed) return;
+        if (sheet != null) closeSheet();
+        if (mic != null) mic.requestFocus();
+        hideSoftKeyboard();
+        if (listening) {
+            // Tap while listening: stop and search.
+            voiceIgnoreUp = true;
+            VoiceCommands.holdUp();
+            stopListen();
+            return;
+        }
+        voiceIgnoreUp = false;
+        VoiceCommands.clearEarlyRelease();
+        voiceDownAt = android.os.SystemClock.uptimeMillis();
+        VoiceCommands.holdDown();
+        listen();
+    }
+
+    void voiceKeyUp() {
+        VoiceCommands.holdUp();
+        if (voiceIgnoreUp) {
+            voiceIgnoreUp = false;
+            return;
+        }
+        if (android.os.SystemClock.uptimeMillis() - voiceDownAt >= HOLD_MS && listening) stopListen();
+    }
+
+    /** Stop requested before the recognizer was ready: stop as soon as it is (or after a safety delay). */
+    boolean pendingStop;
+    final Runnable forceStop = () -> {
+        if (listening && pendingStop) doStop();
+    };
+    /** Last resort if the recognizer never answers after stopListening(): use what was heard. */
+    final Runnable finishGuard = () -> {
+        if (!listening || closed) return;
+        boolean had = heard || accum.length() > 0;
+        String t = q();
+        cancelListen();
+        if (had && !t.isEmpty()) onSpoken(t);
+    };
+
+    void markReady() {
+        if (ready) return;
+        ready = true;
+        if (pendingStop) {
+            // Released before it was ready: give it a moment of audio, then stop.
+            host.handler().removeCallbacks(forceStop);
+            host.handler().postDelayed(forceStop, 350);
+        }
     }
 
     /** The mic button was released after a hold: stop recording and handle what was said. */
     void stopListen() {
-        if (listening && recognizer != null) {
-            try { recognizer.stopListening(); } catch (Throwable ignored) { }
+        if (!listening) return;
+        if (restartPending) {
+            finalizeHeld();
+            return;
         }
+        if (recognizer == null) return;
+        if (!ready) {
+            pendingStop = true;
+            host.handler().removeCallbacks(forceStop);
+            host.handler().postDelayed(forceStop, 1500);
+            return;
+        }
+        doStop();
+    }
+
+    void doStop() {
+        if (!listening || recognizer == null) return;
+        pendingStop = false;
+        stopRequested = true;
+        host.handler().removeCallbacks(forceStop);
+        try { recognizer.stopListening(); } catch (Throwable ignored) { }
+        host.handler().removeCallbacks(finishGuard);
+        host.handler().postDelayed(finishGuard, 4500);
     }
 
     /** Leaving the screen while dictating: drop the recording without searching. */
     void cancelListen() {
+        accum.setLength(0);
+        restartPending = false;
+        host.handler().removeCallbacks(restartRun);
         if (recognizer != null) {
             try { recognizer.cancel(); } catch (Throwable ignored) { }
         }
@@ -705,20 +854,29 @@ final class SearchPanel {
 
     void stopped() {
         listening = false;
+        ready = false;
+        stopRequested = false;
+        pendingStop = false;
+        restartPending = false;
+        host.handler().removeCallbacks(forceStop);
+        host.handler().removeCallbacks(finishGuard);
+        host.handler().removeCallbacks(restartRun);
         if (mic != null) mic.animate().scaleX(mic.isFocused() ? 1.1f : 1f).scaleY(mic.isFocused() ? 1.1f : 1f).setDuration(150).start();
         paintMic();
         showQuery();
     }
 
     final class Dictation implements RecognitionListener {
-        @Override public void onReadyForSpeech(Bundle b) { }
-        @Override public void onBeginningOfSpeech() { }
+        @Override public void onReadyForSpeech(Bundle b) { markReady(); }
+        @Override public void onBeginningOfSpeech() { markReady(); }
         @Override public void onBufferReceived(byte[] buf) { }
         @Override public void onEndOfSpeech() { }
         @Override public void onEvent(int type, Bundle b) { }
 
         @Override public void onRmsChanged(float db) {
-            if (mic == null || !listening) return;
+            if (!listening) return;
+            markReady();
+            if (mic == null) return;
             float s = 1f + Math.max(0f, Math.min(1f, (db + 2f) / 12f)) * 0.18f;
             mic.setScaleX(s);
             mic.setScaleY(s);
@@ -728,23 +886,52 @@ final class SearchPanel {
             String t = first(b);
             if (!t.isEmpty() && !closed) {
                 heard = true;
-                setQuery(t.toLowerCase());
+                setQuery((accum.length() > 0 ? accum.toString() + " " : "").toLowerCase() + t.toLowerCase());
             }
         }
 
         @Override public void onResults(Bundle b) {
             String t = first(b);
             if (closed) return;
+            if (listening && !stopRequested && VoiceCommands.isHeld()) {
+                // Ended on a pause but the button is still held: keep the text and go on listening.
+                if (!t.isEmpty()) {
+                    if (accum.length() > 0) accum.append(' ');
+                    accum.append(t);
+                    setQuery(accum.toString().toLowerCase());
+                }
+                restartHeld();
+                return;
+            }
+            String full = accum.length() > 0 ? (accum.toString() + " " + t).trim() : t;
+            accum.setLength(0);
             stopped();
-            if (!t.isEmpty()) onSpoken(t);
+            if (!full.isEmpty()) onSpoken(full);
         }
 
         @Override public void onError(int error) {
             if (closed) return;
             boolean wasHeard = heard;
+            final boolean stoppedByUs = stopRequested;
+            if (listening && !stoppedByUs && VoiceCommands.isHeld()
+                    && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+                restartHeld();  // still holding: nothing (more) heard yet, keep listening
+                return;
+            }
+            String have = accum.toString().trim();
+            accum.setLength(0);
             stopped();
-            android.util.Log.d("TvosMic", "speech error=" + error + " heard=" + wasHeard);
+            android.util.Log.d("TvosMic", "speech error=" + error + " heard=" + wasHeard + " kept=" + have.length());
+            if (!have.isEmpty()) {
+                onSpoken(have);  // an earlier part of this hold was recognized: search that
+                return;
+            }
             boolean net = error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT;
+            if (stoppedByUs && !wasHeard && error == SpeechRecognizer.ERROR_CLIENT) {
+                // We stopped it ourselves before any speech: just say nothing was heard.
+                queryEdit.setHint(I18n.resourceString(a, R.string.text_didn_t_catch_that_press_the_mic_to_try_a));
+                return;
+            }
             if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
                     || (!wasHeard && (error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_SERVER
                     || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || net))) {
@@ -1923,16 +2110,19 @@ final class SearchPanel {
             }
             return true;
         }
-        if (sheet != null) {
-            return false;
-        }
         if (VoiceCommands.isVoiceKey(ev)) {
-            if (!down && ev.getRepeatCount() == 0) {
-                if (mic != null) mic.requestFocus();
-                hideSoftKeyboard();
-                listen();
+            // Hold to talk, release to search (same as everywhere else). A short tap keeps listening,
+            // a tap while listening stops. Handled on DOWN too: it used to start only on release,
+            // so a held button did nothing and the release then opened a recording nobody stopped.
+            if (down) {
+                if (ev.getRepeatCount() == 0) voiceKeyDown();
+            } else {
+                voiceKeyUp();
             }
             return true;
+        }
+        if (sheet != null) {
+            return false;
         }
         View f = a.getCurrentFocus();
         if (f == null || !isInside(f, layer)) {
@@ -2063,6 +2253,9 @@ final class SearchPanel {
             recognizer = null;
         }
         host.handler().removeCallbacks(fetch);
+        host.handler().removeCallbacks(forceStop);
+        host.handler().removeCallbacks(finishGuard);
+        host.handler().removeCallbacks(restartRun);
         Search.cancel();
         net.shutdownNow();
         img.shutdownNow();
