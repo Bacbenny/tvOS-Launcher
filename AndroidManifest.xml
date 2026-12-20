@@ -32,6 +32,7 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <!-- Granted once via ADB during setup so the launcher can self-repair Accessibility and handle Volume Hold Fix without keeping port 5555 open. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <uses-permission android:name="android.permission.CHANGE_CONFIGURATION" />
     <uses-permission android:name="android.permission.SET_VOLUME_KEY_LONG_PRESS_LISTENER" />
     <uses-permission android:name="android.permission.DUMP" />
     <!-- Optional fallback for ADB WiFi always-on-top pairing overlay when Accessibility isn't enabled yet. -->
