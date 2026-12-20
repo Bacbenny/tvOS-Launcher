@@ -876,13 +876,18 @@ final class SearchPanel {
         if (!had || t.isEmpty()) {
             if (!guardRetried) {
                 guardRetried = true;
-                host.handler().postDelayed(this.finishGuard, 3500);
+                postGuard(3500);
                 return;
             }
         }
         cancelListen();
         if (had && !t.isEmpty()) onSpoken(t);
     };
+
+    /** (A method, not inline in the lambda: `host` is not yet assigned where the lambda is declared.) */
+    void postGuard(long ms) {
+        host.handler().postDelayed(finishGuard, ms);
+    }
 
     void markReady() {
         if (ready) return;
