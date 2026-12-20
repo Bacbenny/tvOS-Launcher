@@ -64,6 +64,12 @@ public class SearchOverlayActivity extends Activity {
         return inst != null && inst.search != null && !inst.closing && inst.search.listening;
     }
 
+    /** The active overlay's mic was released and is only waiting for its final result. */
+    static boolean isFinishingActive() {
+        SearchOverlayActivity inst = activeRef != null ? activeRef.get() : null;
+        return inst != null && inst.search != null && !inst.closing && inst.search.finishing();
+    }
+
     static void stopActive() {
         SearchOverlayActivity inst = activeRef != null ? activeRef.get() : null;
         if (inst != null && inst.search != null && !inst.closing) {

@@ -180,6 +180,7 @@ final class SearchPanel {
         searchableApps = Search.discoverSearchableApps(a);
         voice = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).resolveActivity(a.getPackageManager()) != null;
         live = SpeechRecognizer.isRecognitionAvailable(a);
+        warmUp();
 
         layer = new FrameLayout(a);
         layer.setClickable(true);
@@ -624,6 +625,12 @@ final class SearchPanel {
 
     void listen() {
         if (listening) {
+            if (finishing()) {
+                // Pressed again while the previous press is still waiting for its result: do not
+                // swallow the press, take what was heard and listen again at once.
+                interruptAndListen();
+                return;
+            }
             stopListen();
             return;
         }
@@ -643,6 +650,62 @@ final class SearchPanel {
             stopped();
             prompt();
         }
+    }
+
+    /** The button was released and we are only waiting for the recognizer's final result. */
+    boolean finishing() {
+        return listening && !restartPending && (stopRequested || pendingStop);
+    }
+
+    /** Drop the session that is waiting for its result (using what was heard) and start a new one. */
+    void interruptAndListen() {
+        boolean had = heard || accum.length() > 0;
+        String t = q();
+        host.handler().removeCallbacks(forceStop);
+        host.handler().removeCallbacks(finishGuard);
+        host.handler().removeCallbacks(restartRun);
+        if (recognizer != null) {
+            try { recognizer.destroy(); } catch (Throwable ignored) { }
+            recognizer = null;
+        }
+        sessionId++;
+        accum.setLength(0);
+        stopped();
+        if (had && !t.isEmpty()) onSpoken(t);
+        if (closed) return;
+        listen();
+    }
+
+    /**
+     * A recognizer created (and bound to the speech service) ahead of time, so the next press starts
+     * listening at once instead of after the service connects: this is most of the lag in which the
+     * first words were lost. Single use, replaced after every session.
+     */
+    SpeechRecognizer spare;
+    long spareAt;
+    final Runnable warmRun = this::warmUp;
+
+    void warmUp() {
+        if (closed || !live || spare != null) return;
+        if (a.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return;
+        try {
+            spare = SpeechRecognizer.createSpeechRecognizer(a);
+            spareAt = android.os.SystemClock.uptimeMillis();
+        } catch (Throwable t) {
+            spare = null;
+        }
+    }
+
+    void dropSpare() {
+        if (spare != null) {
+            try { spare.destroy(); } catch (Throwable ignored) { }
+            spare = null;
+        }
+    }
+
+    void scheduleWarm() {
+        host.handler().removeCallbacks(warmRun);
+        host.handler().postDelayed(warmRun, 350);
     }
 
     /** Text already recognized in earlier sessions of the same button hold. */
@@ -672,10 +735,19 @@ final class SearchPanel {
             try { recognizer.destroy(); } catch (Throwable ignored) { }
             recognizer = null;
         }
-        recognizer = SpeechRecognizer.createSpeechRecognizer(a);
+        if (spare != null && android.os.SystemClock.uptimeMillis() - spareAt > 120_000L) dropSpare();  // may be stale
+        if (spare != null) {
+            recognizer = spare;
+            spare = null;
+        } else {
+            recognizer = SpeechRecognizer.createSpeechRecognizer(a);
+        }
+        sessionId++;
         recognizer.setRecognitionListener(new Dictation());
         listening = true;
         heard = false;
+        lastPartialText = "";
+        lastPartialAt = 0;
         ready = false;
         stopRequested = false;
         pendingStop = false;
@@ -683,9 +755,9 @@ final class SearchPanel {
         host.handler().removeCallbacks(forceStop);
         host.handler().removeCallbacks(finishGuard);
         host.handler().removeCallbacks(restartRun);
+        recognizer.startListening(speechIntent());  // audio first, UI after
         paintMic();
         showQuery();
-        recognizer.startListening(speechIntent());
         // The button was already released while the search screen was opening.
         if (fresh && VoiceCommands.consumeEarlyRelease()) stopListen();
     }
@@ -695,8 +767,9 @@ final class SearchPanel {
         ready = false;
         pendingStop = false;
         restartPending = true;
+        warmUp();  // the next session of this hold starts on an already connected recognizer
         host.handler().removeCallbacks(restartRun);
-        host.handler().postDelayed(restartRun, 150);
+        host.handler().postDelayed(restartRun, spare != null ? 40 : 150);
     }
 
     /** The button was released between two sessions: search what was recognized so far. */
@@ -737,6 +810,11 @@ final class SearchPanel {
                     .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L)
                     .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 10000L);
         }
+        else {
+            // Tap to talk: end soon after the speech stops (some recognizers ignore these).
+            speech.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L);
+        }
         return speech;
     }
 
@@ -753,7 +831,7 @@ final class SearchPanel {
         if (sheet != null) closeSheet();
         if (mic != null) mic.requestFocus();
         hideSoftKeyboard();
-        if (listening) {
+        if (listening && !finishing()) {
             // Tap while listening: stop and search.
             voiceIgnoreUp = true;
             VoiceCommands.holdUp();
@@ -781,11 +859,27 @@ final class SearchPanel {
     final Runnable forceStop = () -> {
         if (listening && pendingStop) doStop();
     };
-    /** Last resort if the recognizer never answers after stopListening(): use what was heard. */
+    /**
+     * After the button is released the final result normally arrives within a second. To make the
+     * answer feel instant we do not wait for it: after FINISH_MS we use what was already recognized
+     * (the partial text shown in the box). With nothing heard at all we wait longer, then give up.
+     */
+    static final long FINISH_MS = 800L;        // words were still changing when released
+    static final long FINISH_STABLE_MS = 300L; // the text had settled before release
+    boolean guardRetried;
+    long lastPartialAt;
+    String lastPartialText = "";
     final Runnable finishGuard = () -> {
         if (!listening || closed) return;
         boolean had = heard || accum.length() > 0;
         String t = q();
+        if (!had || t.isEmpty()) {
+            if (!guardRetried) {
+                guardRetried = true;
+                host.handler().postDelayed(this.finishGuard, 3500);
+                return;
+            }
+        }
         cancelListen();
         if (had && !t.isEmpty()) onSpoken(t);
     };
@@ -823,12 +917,19 @@ final class SearchPanel {
         stopRequested = true;
         host.handler().removeCallbacks(forceStop);
         try { recognizer.stopListening(); } catch (Throwable ignored) { }
+        warmUp();  // ready for the next press while this result is still coming
+        guardRetried = false;
+        // Adaptive: if the recognized text had stopped changing before the release, the last word is
+        // already in it, so answer almost at once; if it was still changing, give the recognizer a
+        // little longer to finish the last word.
+        boolean settled = heard && android.os.SystemClock.uptimeMillis() - lastPartialAt >= 300L;
         host.handler().removeCallbacks(finishGuard);
-        host.handler().postDelayed(finishGuard, 4500);
+        host.handler().postDelayed(finishGuard, settled ? FINISH_STABLE_MS : FINISH_MS);
     }
 
     /** Leaving the screen while dictating: drop the recording without searching. */
     void cancelListen() {
+        sessionId++;  // a late result of this session must be ignored
         accum.setLength(0);
         restartPending = false;
         host.handler().removeCallbacks(restartRun);
@@ -861,20 +962,27 @@ final class SearchPanel {
         host.handler().removeCallbacks(forceStop);
         host.handler().removeCallbacks(finishGuard);
         host.handler().removeCallbacks(restartRun);
+        scheduleWarm();
         if (mic != null) mic.animate().scaleX(mic.isFocused() ? 1.1f : 1f).scaleY(mic.isFocused() ? 1.1f : 1f).setDuration(150).start();
         paintMic();
         showQuery();
     }
 
+    /** Incremented per session: late callbacks of a dropped session must not touch the new one. */
+    int sessionId;
+
     final class Dictation implements RecognitionListener {
-        @Override public void onReadyForSpeech(Bundle b) { markReady(); }
-        @Override public void onBeginningOfSpeech() { markReady(); }
+        final int id = sessionId;
+        boolean stale() { return id != sessionId; }
+
+        @Override public void onReadyForSpeech(Bundle b) { if (!stale()) markReady(); }
+        @Override public void onBeginningOfSpeech() { if (!stale()) markReady(); }
         @Override public void onBufferReceived(byte[] buf) { }
         @Override public void onEndOfSpeech() { }
         @Override public void onEvent(int type, Bundle b) { }
 
         @Override public void onRmsChanged(float db) {
-            if (!listening) return;
+            if (stale() || !listening) return;
             markReady();
             if (mic == null) return;
             float s = 1f + Math.max(0f, Math.min(1f, (db + 2f) / 12f)) * 0.18f;
@@ -883,14 +991,20 @@ final class SearchPanel {
         }
 
         @Override public void onPartialResults(Bundle b) {
+            if (stale()) return;
             String t = first(b);
             if (!t.isEmpty() && !closed) {
+                if (!t.equalsIgnoreCase(lastPartialText)) {
+                    lastPartialText = t;
+                    lastPartialAt = android.os.SystemClock.uptimeMillis();
+                }
                 heard = true;
                 setQuery((accum.length() > 0 ? accum.toString() + " " : "").toLowerCase() + t.toLowerCase());
             }
         }
 
         @Override public void onResults(Bundle b) {
+            if (stale()) return;
             String t = first(b);
             if (closed) return;
             if (listening && !stopRequested && VoiceCommands.isHeld()) {
@@ -910,6 +1024,7 @@ final class SearchPanel {
         }
 
         @Override public void onError(int error) {
+            if (stale()) return;
             if (closed) return;
             boolean wasHeard = heard;
             final boolean stoppedByUs = stopRequested;
@@ -973,7 +1088,13 @@ final class SearchPanel {
         }
         String name = VoiceCommands.target(text);
         String q = name != null ? name : text.toLowerCase();
-        setQuery(q);
+        // Same text as the partial already on screen: keep its running search instead of restarting it.
+        if (!q.equalsIgnoreCase(q())) setQuery(q);
+        String key = q().toLowerCase();
+        if (q().length() >= 2 && !key.equals(fetchingKey)) {
+            host.handler().removeCallbacks(fetch);  // voice is finished: no typing pause to wait for
+            fetchTitles();
+        }
         VoiceCommands.speak(a, I18n.resourceString(a, R.string.voice_searching, q));
     }
 
@@ -990,6 +1111,7 @@ final class SearchPanel {
     void changed() {
         showQuery();
         host.handler().removeCallbacks(fetch);
+        fetchingKey = null;
         gen++;
         Search.cancel();
         if (q().length() < 2) activeTab = TAB_ALL;
@@ -1434,11 +1556,15 @@ final class SearchPanel {
 
     // ---------------------------------------------------------------- titles & per-app APIs (network)
 
+    /** The query whose search is running or done; reset whenever the query changes. */
+    String fetchingKey;
+
     void fetchTitles() {
         String q = q();
         if (q.length() < 2 || closed) return;
         int g = gen;
         String key = q.toLowerCase();
+        fetchingKey = key;
         if (Search.titlesEnabled(a) && !cache.containsKey(key)) {
             net.execute(() -> {
                 List<Search.Title> r = null;
@@ -2256,6 +2382,8 @@ final class SearchPanel {
         host.handler().removeCallbacks(forceStop);
         host.handler().removeCallbacks(finishGuard);
         host.handler().removeCallbacks(restartRun);
+        host.handler().removeCallbacks(warmRun);
+        dropSpare();
         Search.cancel();
         net.shutdownNow();
         img.shutdownNow();

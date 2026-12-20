@@ -174,6 +174,13 @@ final class VoiceCommands {
         } catch (Throwable ignored) { }
     }
 
+    /** Listening was released and only waits for its result: a new press must start listening again. */
+    private static boolean finishingNow() {
+        if (SearchOverlayActivity.isFinishingActive()) return true;
+        MainActivity main = MainActivity.activeInstance;
+        return main != null && main.search != null && main.search.finishing();
+    }
+
     private static boolean listeningNow() {
         if (SearchOverlayActivity.isListeningActive()) return true;
         MainActivity main = MainActivity.activeInstance;
@@ -226,7 +233,7 @@ final class VoiceCommands {
     /** The mic button went down: start listening, or stop if it was already listening. */
     static void keyDown(Context c) {
         earlyReleaseAt = 0;
-        if (listeningNow()) {
+        if (listeningNow() && !finishingNow()) {
             held = false;
             stopNow();
             ignoreUp = true;
