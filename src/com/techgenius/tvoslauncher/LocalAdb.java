@@ -1332,10 +1332,10 @@ final class LocalAdb {
         }, "local-adb").start();
     }
 
-    /** TV Xiaomi nội địa: có launcher gốc com.mitv.tvhome (kể cả khi đã bị tắt). */
-    private static boolean isMiTvChina(Context c) {
+    /** TV Xiaomi nội địa: có launcher gốc com.mitv.tvhome (kể cả khi đã bị tắt hoặc gỡ cho người dùng này). */
+    static boolean isMiTvChina(Context c) {
         try {
-            c.getPackageManager().getApplicationInfo("com.mitv.tvhome", 0);
+            c.getPackageManager().getApplicationInfo("com.mitv.tvhome", android.content.pm.PackageManager.GET_UNINSTALLED_PACKAGES);
             return true;
         } catch (Throwable ignored) {
             return false;
@@ -1412,6 +1412,8 @@ final class LocalAdb {
                 // Giọng nói: dịch vụ nhận dạng Google (Katniss) cần được cấp quyền micro, nếu không sẽ báo lỗi AudioRecord.
                 cmds.add("pm grant " + c.getPackageName() + " android.permission.RECORD_AUDIO");
                 cmds.add("pm grant com.google.android.katniss android.permission.RECORD_AUDIO");
+                // Cho phép launcher đổi ngôn ngữ hệ thống (Google nhận giọng nói theo ngôn ngữ hệ thống).
+                cmds.add("pm grant " + c.getPackageName() + " android.permission.CHANGE_CONFIGURATION");
             }
             // Remove stock home role holders first (fixes Android 11 TVs where add-role-holder fails if stock holds it)
             for (String stockPkg : Perms.getStockTvHomePackages()) {

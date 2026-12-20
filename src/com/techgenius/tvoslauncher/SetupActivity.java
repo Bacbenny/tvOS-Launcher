@@ -431,6 +431,7 @@ public class SetupActivity extends Activity {
             View langRow = option(l, language.title, language.description, code.equals(curLang), () -> {
                 boolean wasRtl = I18n.isRtl(this);
                 I18n.setLang(this, code);
+                SystemLocale.request(this, code);
                 if (wasRtl != I18n.isRtl(this)) {
                     // Reading direction changed: rebuild the screen so the whole layout flips.
                     getSharedPreferences("setup", MODE_PRIVATE).edit().putInt("cur_step", 0).apply();

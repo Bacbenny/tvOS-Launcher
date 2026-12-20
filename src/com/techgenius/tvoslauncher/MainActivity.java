@@ -528,6 +528,7 @@ public class MainActivity extends Activity {
             return;
         }
         resumed = true;
+        SystemLocale.applyPending(this);
         activeInstance = this;
         clearLaunchDim();
         boolean resumedFromBackground = wasStopped;

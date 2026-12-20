@@ -908,6 +908,7 @@ public class SettingsActivity extends Activity {
                     () -> {
                         boolean wasRtl = I18n.isRtl(this);
                         I18n.setLang(this, code);
+                        SystemLocale.request(this, code);
                         if (wasRtl != I18n.isRtl(this)) {
                             // Reading direction changed: rebuild the screen so the whole layout flips.
                             getIntent().putExtra("page", "language");
