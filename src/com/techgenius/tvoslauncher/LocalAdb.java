@@ -1841,6 +1841,8 @@ final class LocalAdb {
         while ((from = out.indexOf(marker, from)) >= 0) {
             int next = out.indexOf("package=", from + marker.length());
             String block = out.substring(from, next < 0 ? Math.min(out.length(), from + 4000) : next);
+            android.util.Log.d("TvosMic", "tizentube: media_session block: "
+                    + block.substring(0, Math.min(block.length(), 400)).replace('\n', ' '));
             java.util.regex.Matcher m = java.util.regex.Pattern
                     .compile("state=PlaybackState \\{state=(\\d+)").matcher(block);
             if (m.find()) {

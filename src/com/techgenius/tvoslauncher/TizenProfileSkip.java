@@ -42,7 +42,7 @@ final class TizenProfileSkip {
     private static final long VOICE_WINDOW_MS = 180_000L;  // a search this recent counts as a voice search
     private static final long FIRST_PRESS_MS = 5_000L;     // earliest moment the picker can be assumed
     private static final long SECOND_PRESS_GAP_MS = 8_000L; // after the first press, if still not playing
-    private static final long GIVE_UP_MS = 30_000L;
+    private static final long GIVE_UP_MS = 45_000L;
     private static final long TICK_MS = 1_500L;
 
     private static final Handler H = new Handler(Looper.getMainLooper());
@@ -56,6 +56,8 @@ final class TizenProfileSkip {
     private static Context app;
     private static volatile boolean pressFailed;
     private static volatile boolean stopWatching;
+    private static volatile boolean undoPress;
+    private static long nextCheckAt;
     private static int sendFails;
     private static String lastSkipReason = "";
 
@@ -129,6 +131,8 @@ final class TizenProfileSkip {
         sendFails = 0;
         pressFailed = false;
         stopWatching = false;
+        undoPress = false;
+        nextCheckAt = 0;
         lastSkipReason = "";
         Log.d(TAG, "tizentube: armed (warm=" + warmAtArm + ", adbMode=" + LocalAdb.getAdbMode(c)
                 + ", paired=" + LocalAdb.isPaired(c) + ", writeSecure=" + LocalAdb.hasWriteSecureSettings(c)
@@ -166,7 +170,7 @@ final class TizenProfileSkip {
         long now = SystemClock.uptimeMillis();
         long elapsed = now - armedAt;
         if (elapsed > GIVE_UP_MS) {
-            if (presses == 0) say(c, "hết 30 giây mà chưa bấm lần nào (TizenTube không ở foreground hoặc đang phát)");
+            if (presses == 0) say(c, "hết 45 giây mà chưa bấm lần nào (TizenTube không ở foreground hoặc đang phát)");
             return false;
         }
 
@@ -186,8 +190,21 @@ final class TizenProfileSkip {
             }
         }
 
+        // The previous video can still be "playing" for several seconds after the new link arrived, before
+        // TizenTube restarts and shows the picker. So "playing" is not final: look again a little later.
+        if (undoPress) {
+            undoPress = false;
+            if (presses > 0) presses--;
+            nextCheckAt = now + 3_000L;
+        }
+        if (now < nextCheckAt) return true;
+
         Boolean playing = isPlaying(c);
-        if (Boolean.TRUE.equals(playing)) return false;  // the video runs: no picker (or it was passed)
+        if (Boolean.TRUE.equals(playing)) {
+            nextCheckAt = now + 2_000L;
+            skip(c, "đang có video phát (có thể là video cũ), chờ xem màn hình chọn tài khoản có hiện không");
+            return true;
+        }
 
         long firstAt = playing == null ? FIRST_PRESS_MS + 1_000L : FIRST_PRESS_MS;
         if (warmAtArm) firstAt += WARM_EXTRA_MS;
@@ -223,8 +240,9 @@ final class TizenProfileSkip {
                     Log.d(TAG, "tizentube: playback read through ADB: " + pb);
                 }
                 if (Boolean.TRUE.equals(pb)) {
-                    say(c, "video đang phát, không cần chọn tài khoản");
-                    stopWatching = true;
+                    // Maybe the old video, not yet replaced: do not give up, look again shortly.
+                    skip(c, "đang có video phát (có thể là video cũ), chờ xem màn hình chọn tài khoản có hiện không");
+                    undoPress = true;
                     return;
                 }
                 if (pb == null && warm) {
