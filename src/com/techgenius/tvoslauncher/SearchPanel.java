@@ -1080,6 +1080,7 @@ final class SearchPanel {
 
     /** A final spoken sentence: open the named app, otherwise search for it. */
     void onSpoken(String text) {
+        TizenProfileSkip.markVoice();
         MainActivity.AppEntry e = VoiceCommands.match(text, host.apps());
         if (e != null) {
             Runnable open = () -> {

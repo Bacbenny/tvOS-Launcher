@@ -1496,6 +1496,7 @@ public class PowerService extends AccessibilityService {
                                 || clsName.startsWith("android.widget."));
                     if (!isOwnOverlay) {
                         lastForegroundAppPackage = fgPkg;
+                        TizenProfileSkip.noteForeground(fgPkg);
                         if (!fgPkg.equals(getPackageName())) {
                             lastExternalForegroundPackage = fgPkg;
                         }

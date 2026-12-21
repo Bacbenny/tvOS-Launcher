@@ -846,6 +846,7 @@ final class Suggestions {
     static boolean start(Context c, Intent i) {
         try {
             c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            TizenProfileSkip.onLaunch(c, i);  // confirms TizenTube's "who is watching" after a voice search
             return true;
         } catch (ActivityNotFoundException | SecurityException e) {
             return false;
