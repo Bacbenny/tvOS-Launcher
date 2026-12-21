@@ -1396,6 +1396,31 @@ public class PowerService extends AccessibilityService {
         return super.onKeyEvent(event);
     }
 
+    /**
+     * Taps at a fraction of the screen through the accessibility service (no ADB, no extra permission), the
+     * same in-process route FallbackHome is handled with. False when the service is not running, is older
+     * than API 24 or was not granted gestures (dispatchGesture then refuses).
+     */
+    static boolean tapAtFraction(float fx, float fy) {
+        final PowerService s = instance;
+        if (s == null || Build.VERSION.SDK_INT < 24) return false;
+        try {
+            android.util.DisplayMetrics dm = s.getResources().getDisplayMetrics();
+            android.graphics.Path path = new android.graphics.Path();
+            path.moveTo(dm.widthPixels * fx, dm.heightPixels * fy);
+            android.accessibilityservice.GestureDescription.Builder b =
+                    new android.accessibilityservice.GestureDescription.Builder();
+            b.addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0L, 80L));
+            return s.dispatchGesture(b.build(), null, null);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    static boolean canTap() {
+        return instance != null && Build.VERSION.SDK_INT >= 24;
+    }
+
     static boolean sleep() {
         PowerService s = instance;
         return s != null && Build.VERSION.SDK_INT >= 28 && s.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);

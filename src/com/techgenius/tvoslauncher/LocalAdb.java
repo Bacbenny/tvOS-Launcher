@@ -1675,8 +1675,10 @@ final class LocalAdb {
 
     /** True when a key can be injected through ADB: Local ADB is paired, and either on or openable at will. */
     static boolean canInjectKeys(Context c) {
-        if (c == null || !isPaired(c)) return false;
-        return getAdbMode(c) != ADB_MODE_SECURE_CLOSE || hasWriteSecureSettings(c);
+        if (c == null || !(isPaired(c) || AdbWifi.isSupported() && AdbWifi.isWifiPaired(c))) return false;
+        // Secure Close: ADB can be switched on at will with WRITE_SECURE_SETTINGS; without it, only if the
+        // TV's USB debugging happens to be on already (the port is then reachable whatever the mode).
+        return getAdbMode(c) != ADB_MODE_SECURE_CLOSE || hasWriteSecureSettings(c) || isUsbAdbSettingEnabled(c);
     }
 
     /**
@@ -1692,8 +1694,27 @@ final class LocalAdb {
         } catch (Throwable ignored) { }
     }
 
+    private static volatile boolean tempWifiOpened;
+
+    /** Wireless debugging (Android 11+) for a moment, when the launcher has been paired with it once. */
+    static void tempOpenWifiAdb(Context c) {
+        if (c == null || !hasWriteSecureSettings(c) || !AdbWifi.isSupported() || !AdbWifi.isWifiPaired(c)) return;
+        try {
+            if (AdbWifi.isWirelessDebuggingSettingEnabled(c)) return;
+            Settings.Global.putInt(c.getContentResolver(), "adb_wifi_enabled", 1);
+            tempWifiOpened = true;
+        } catch (Throwable ignored) { }
+    }
+
     static void tempCloseAdb(Context c) {
-        if (c == null || !tempOpened) return;
+        if (c == null) return;
+        if (tempWifiOpened) {
+            tempWifiOpened = false;
+            try {
+                if (hasWriteSecureSettings(c)) Settings.Global.putInt(c.getContentResolver(), "adb_wifi_enabled", 0);
+            } catch (Throwable ignored) { }
+        }
+        if (!tempOpened) return;
         tempOpened = false;
         try {
             if (getAdbMode(c) == ADB_MODE_SECURE_CLOSE && hasWriteSecureSettings(c)) {
@@ -1703,19 +1724,83 @@ final class LocalAdb {
         } catch (Throwable ignored) { }
     }
 
+    /** Reachable adbd over TCP, or null: the TV's own port first, then Wireless debugging when paired. */
+    private static Object[] findEndpointNow(Context c, boolean tryWifi) {
+        for (String h : new String[]{"127.0.0.1", localLanIp()}) {
+            if (h == null || h.isEmpty()) continue;
+            int port = resolveOpenPort(c, h, 350);
+            if (port > 0) return new Object[]{h, port};
+        }
+        if (tryWifi && AdbWifi.isSupported() && AdbWifi.isWifiPaired(c)) {
+            AdbWifi.Endpoint ep = AdbWifi.resolveConnectEndpoint(c, 400);
+            if (ep != null && ep.port > 0) return new Object[]{ep.host, ep.port};
+        }
+        return null;
+    }
+
+    /**
+     * Gets adbd ready in the background as soon as TizenTube is launched. Xiaomi (China) TVs turn ADB off at
+     * every boot and the TCP port may be gone with it, so: USB debugging first, then Wireless debugging if
+     * that is paired and the plain port does not come up.
+     */
+    static void prepareTemp(Context c) {
+        if (c == null) return;
+        ensureWriteSecure(c);
+        if (getAdbMode(c) != ADB_MODE_SECURE_CLOSE || !hasWriteSecureSettings(c)) return;
+        tempOpenAdb(c);
+        long until = android.os.SystemClock.uptimeMillis() + 2500L;
+        while (android.os.SystemClock.uptimeMillis() < until) {
+            if (findEndpointNow(c, false) != null) return;
+            try { Thread.sleep(300L); } catch (InterruptedException e) { return; }
+        }
+        tempOpenWifiAdb(c);
+    }
+
+    /**
+     * Self-repair: when the launcher is paired but has lost WRITE_SECURE_SETTINGS (a reinstall does that) and
+     * adbd is reachable at this moment (USB debugging on), grant it again through ADB. After that Secure Close
+     * mode can switch ADB on and off by itself and nothing has to be done by hand. Blocking; true if granted.
+     */
+    static boolean ensureWriteSecure(Context c) {
+        if (c == null) return false;
+        if (hasWriteSecureSettings(c)) return true;
+        if (!(isPaired(c) || AdbWifi.isSupported() && AdbWifi.isWifiPaired(c))) return false;
+        Object[] ep = findEndpointNow(c, true);
+        if (ep == null) return false;
+        try {
+            runShellCommand(c, (String) ep[0], (Integer) ep[1], "pm grant " + c.getPackageName()
+                    + " android.permission.WRITE_SECURE_SETTINGS 2>/dev/null");
+            for (int i = 0; i < 6 && !hasWriteSecureSettings(c); i++) {
+                try { Thread.sleep(250L); } catch (InterruptedException e) { break; }
+            }
+            if (hasWriteSecureSettings(c)) {
+                android.util.Log.d("TvosMic", "tizentube: WRITE_SECURE_SETTINGS granted again through ADB");
+                return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
     /** {host, port} of a reachable adbd, opening it temporarily in Secure Close mode; null if none. Blocking. */
     private static Object[] openAdbEndpoint(Context c) {
         if (!canInjectKeys(c)) return null;
         boolean secure = getAdbMode(c) == ADB_MODE_SECURE_CLOSE;
+        if (secure && !hasWriteSecureSettings(c)) ensureWriteSecure(c);
+        secure = secure && hasWriteSecureSettings(c);
+        long start = android.os.SystemClock.uptimeMillis();
         if (secure) tempOpenAdb(c);
-        long end = android.os.SystemClock.uptimeMillis() + (secure ? 6000L : 0L);
+        long end = start + (secure ? 9000L : 0L);
+        boolean wifiOpened = false;
         while (true) {
-            for (String h : new String[]{"127.0.0.1", localLanIp()}) {
-                if (h == null || h.isEmpty()) continue;
-                int port = resolveOpenPort(c, h, 350);
-                if (port > 0) return new Object[]{h, port};
+            Object[] ep = findEndpointNow(c, secure && wifiOpened);
+            if (ep != null) return ep;
+            long now = android.os.SystemClock.uptimeMillis();
+            if (secure && !wifiOpened && now - start > 2500L) {
+                tempOpenWifiAdb(c);
+                wifiOpened = true;
             }
-            if (android.os.SystemClock.uptimeMillis() >= end) return null;
+            if (now >= end) return null;
             try { Thread.sleep(300L); } catch (InterruptedException e) { return null; }
         }
     }

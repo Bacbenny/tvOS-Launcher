@@ -33,6 +33,11 @@ final class TizenProfileSkip {
     private static final long WARM_MS = 90_000L;   // in front this recently: probably still running
     private static final long WARM_EXTRA_MS = 3_000L; // a warm start gets longer before we trust "nothing plays"
     private static final int MAX_SEND_FAILS = 3;
+    // First profile of the picker, as a fraction of the screen (3 entries: profile, kids, add account).
+    // Entries are centred and about 0.177 of the screen width apart, so with N entries the first sits at
+    // 0.5 - (N-1)/2 * 0.177.
+    private static final float TAP_X = 0.323f;
+    private static final float TAP_Y = 0.50f;
 
     private static final long VOICE_WINDOW_MS = 180_000L;  // a search this recent counts as a voice search
     private static final long FIRST_PRESS_MS = 5_000L;     // earliest moment the picker can be assumed
@@ -104,8 +109,11 @@ final class TizenProfileSkip {
             return;
         }
         if (!enabled(c)) { say(c, "tính năng tự chọn tài khoản đang tắt"); return; }
-        if (!LocalAdb.canInjectKeys(c)) {
-            say(c, "chưa pair Local ADB hoặc thiếu quyền WRITE_SECURE_SETTINGS, không thể gửi phím OK");
+        if (!PowerService.canTap() && !LocalAdb.canInjectKeys(c)) {
+            say(c, "không gửi được phím OK: Local ADB chưa pair"
+                    + (LocalAdb.getAdbMode(c) == LocalAdb.ADB_MODE_SECURE_CLOSE && LocalAdb.isPaired(c)
+                    ? ", launcher đang ở Secure Mode nhưng chưa có quyền WRITE_SECURE_SETTINGS. Vào Cài đặt > chế độ ADB > chọn Persistent (hoặc cấp lại quyền)"
+                    : ""));
             return;
         }
         arm(c.getApplicationContext());
@@ -123,13 +131,18 @@ final class TizenProfileSkip {
         stopWatching = false;
         lastSkipReason = "";
         Log.d(TAG, "tizentube: armed (warm=" + warmAtArm + ", adbMode=" + LocalAdb.getAdbMode(c)
-                + ", paired=" + LocalAdb.isPaired(c) + ")");
+                + ", paired=" + LocalAdb.isPaired(c) + ", writeSecure=" + LocalAdb.hasWriteSecureSettings(c)
+                + ", usbAdbOn=" + LocalAdb.isUsbAdbSettingEnabled(c) + ", canTap=" + PowerService.canTap() + ")");
         final int gen = ++generation;
         H.removeCallbacksAndMessages(null);
         // Secure Close mode keeps ADB off: switch it on now so it is ready by the time the picker shows.
         final Context ac = c;
         new Thread(new Runnable() {
-            @Override public void run() { LocalAdb.tempOpenAdb(ac); }
+            @Override public void run() {
+                // With WRITE_SECURE_SETTINGS the real OK key is the dependable route, so get adbd ready now
+                // (Android 9: no Wireless debugging). Without it, or with ADB unavailable, a tap is used.
+                if (LocalAdb.hasWriteSecureSettings(ac) || !PowerService.canTap()) LocalAdb.prepareTemp(ac);
+            }
         }, "tizentube-adb-open").start();
         H.postDelayed(new Runnable() {
             @Override public void run() {
@@ -180,7 +193,8 @@ final class TizenProfileSkip {
         if (warmAtArm) firstAt += WARM_EXTRA_MS;
         boolean due = presses == 0
                 ? elapsed >= firstAt
-                : presses == 1 && playing != null && now - lastPressAt >= SECOND_PRESS_GAP_MS;
+                : presses == 1 && (playing != null || LocalAdb.canInjectKeys(c) || PowerService.canTap())
+                        && now - lastPressAt >= SECOND_PRESS_GAP_MS;
         if (!due) return true;
 
         presses++;
@@ -218,8 +232,18 @@ final class TizenProfileSkip {
                     stopWatching = true;
                     return;
                 }
-                say(c, "gửi OK chọn tài khoản (lần " + n + ")");
                 boolean sent = false;
+                // Real key through ADB first when the launcher can open ADB by itself (certain to work in Cobalt);
+                // the tap goes first otherwise, and is the second attempt after a key.
+                boolean keyFirst = LocalAdb.hasWriteSecureSettings(c) && LocalAdb.canInjectKeys(c);
+                boolean tryTap = keyFirst ? n >= 2 : n == 1;
+                if (tryTap && PowerService.canTap()) {
+                    // In-process, like the FallbackHome escape: tap the first profile through accessibility.
+                    sent = PowerService.tapAtFraction(TAP_X, TAP_Y);
+                    say(c, sent ? "đã chạm vào tài khoản đầu tiên" : "không chạm được (chưa bật quyền cử chỉ cho dịch vụ trợ năng)");
+                    if (sent) return;
+                }
+                say(c, "gửi OK chọn tài khoản (lần " + n + ")");
                 try {
                     // Blocking variant: opens ADB for a moment in Secure Close mode, reports real success.
                     sent = LocalAdb.sendKeyEventSync(c, KeyEvent.KEYCODE_DPAD_CENTER);
