@@ -845,8 +845,16 @@ final class Suggestions {
 
     static boolean start(Context c, Intent i) {
         try {
+            // Resolve first: a retry without setPackage() still lands in TizenTube when it is the handler.
+            String target = i.getPackage();
+            if (target == null && i.getComponent() == null) {
+                try {
+                    android.content.pm.ResolveInfo ri = c.getPackageManager().resolveActivity(i, 0);
+                    if (ri != null && ri.activityInfo != null) target = ri.activityInfo.packageName;
+                } catch (Throwable ignored) { }
+            }
             c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            TizenProfileSkip.onLaunch(c, i);  // confirms TizenTube's "who is watching" after a voice search
+            TizenProfileSkip.onLaunch(c, i, target);  // confirms TizenTube's "who is watching" after a voice search
             return true;
         } catch (ActivityNotFoundException | SecurityException e) {
             return false;

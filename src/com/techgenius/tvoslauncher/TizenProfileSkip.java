@@ -8,6 +8,7 @@ import android.media.session.PlaybackState;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.Log;
 import android.view.KeyEvent;
 
 import java.util.List;
@@ -26,7 +27,10 @@ final class TizenProfileSkip {
     private static final String PREFS = "tvos_voice";
     private static final String KEY = "tizentube_skip_profile";
     private static final String KEY_SEEN = "tizentube_session_seen";
-    private static final long WARM_MS = 300_000L;  // in front this recently: probably still running
+    private static final String TAG = "TvosMic";
+    private static final long WARM_MS = 90_000L;   // in front this recently: probably still running
+    private static final long WARM_EXTRA_MS = 3_000L; // a warm start gets longer before we trust "nothing plays"
+    private static final int MAX_SEND_FAILS = 3;
 
     private static final long VOICE_WINDOW_MS = 180_000L;  // a search this recent counts as a voice search
     private static final long FIRST_PRESS_MS = 5_000L;     // earliest moment the picker can be assumed
@@ -43,6 +47,9 @@ final class TizenProfileSkip {
     private static long lastPressAt;
     private static int presses;
     private static Context app;
+    private static volatile boolean pressFailed;
+    private static int sendFails;
+    private static String lastSkipReason = "";
 
     private TizenProfileSkip() { }
 
@@ -67,11 +74,20 @@ final class TizenProfileSkip {
 
     /** Called for every intent the launcher starts: acts only for TizenTube after a recent voice search. */
     static void onLaunch(Context c, android.content.Intent i) {
+        onLaunch(c, i, null);
+    }
+
+    /** @param resolvedPkg the package the intent resolves to when it carries neither package nor component. */
+    static void onLaunch(Context c, android.content.Intent i, String resolvedPkg) {
         if (c == null || i == null) return;
         String pkg = i.getPackage();
         if (pkg == null && i.getComponent() != null) pkg = i.getComponent().getPackageName();
+        if (pkg == null) pkg = resolvedPkg;
         if (!PKG.equals(pkg)) return;
-        if (SystemClock.uptimeMillis() - lastVoiceAt > VOICE_WINDOW_MS) return;
+        if (lastVoiceAt == 0 || SystemClock.uptimeMillis() - lastVoiceAt > VOICE_WINDOW_MS) {
+            Log.d(TAG, "tizentube: launched without a recent voice search, not watching");
+            return;
+        }
         if (!enabled(c)) return;
         arm(c.getApplicationContext());
     }
@@ -83,6 +99,11 @@ final class TizenProfileSkip {
         warmAtArm = lastFgAt > 0 && armedAt - lastFgAt < WARM_MS;
         lastPressAt = 0;
         presses = 0;
+        sendFails = 0;
+        pressFailed = false;
+        lastSkipReason = "";
+        Log.d(TAG, "tizentube: armed (warm=" + warmAtArm + ", adbMode=" + LocalAdb.getAdbMode(c)
+                + ", paired=" + LocalAdb.isPaired(c) + ")");
         final int gen = ++generation;
         H.removeCallbacksAndMessages(null);
         H.postDelayed(new Runnable() {
@@ -106,24 +127,50 @@ final class TizenProfileSkip {
             return elapsed < 10_000L || presses > 0 && elapsed < GIVE_UP_MS;
         }
 
+        // A press that could not be delivered does not count: try again on the next tick.
+        if (pressFailed) {
+            pressFailed = false;
+            if (presses > 0) presses--;
+            lastPressAt = 0;
+            if (++sendFails >= MAX_SEND_FAILS) {
+                Log.w(TAG, "tizentube: the OK key could not be sent " + sendFails
+                        + " times (turn on Local ADB in the launcher settings); giving up");
+                return false;
+            }
+        }
+
         Boolean playing = isPlaying(c);
         if (Boolean.TRUE.equals(playing)) return false;  // the video runs: no picker (or it was passed)
 
-        // If TizenTube is not known to publish a playback state, a warm start could look like "no video
-        // playing" while it does play: then a press would pause it. Only press when it is not warm.
-        if (presses == 0 && warmAtArm && !sessionSeen(c)) return false;
+        // Playback cannot be read (notification access missing) and TizenTube was open a moment ago:
+        // it may already be playing, and OK would pause it. Without a reading we do not dare. When the
+        // state CAN be read (nothing plays) a warm start only gets a little more time before the press.
+        if (presses == 0 && warmAtArm && playing == null) {
+            skip("warm start and playback unreadable");
+            return false;
+        }
 
+        long firstAt = playing == null ? FIRST_PRESS_MS + 1_000L : FIRST_PRESS_MS;
+        if (warmAtArm) firstAt += WARM_EXTRA_MS;
         boolean due = presses == 0
-                ? elapsed >= (playing == null ? FIRST_PRESS_MS + 1_000L : FIRST_PRESS_MS)
+                ? elapsed >= firstAt
                 : presses == 1 && playing != null && now - lastPressAt >= SECOND_PRESS_GAP_MS;
         if (!due) return true;
 
         presses++;
         lastPressAt = now;
-        android.util.Log.d("TvosMic", "tizentube: confirming the profile (press " + presses + ")");
+        Log.d(TAG, "tizentube: confirming the profile (press " + presses + ", playing=" + playing + ")");
         pressSelect(c);
-        // Without a way to see playback, one press is all we dare.
-        return playing != null && presses < 2;
+        // Keep watching (cheap) so that a press that failed to send is retried, and a second one can follow
+        // when playback is readable. Without a way to see playback, one press is all we dare (see "due").
+        return true;
+    }
+
+    private static void skip(String why) {
+        if (!why.equals(lastSkipReason)) {
+            lastSkipReason = why;
+            Log.d(TAG, "tizentube: not pressing: " + why);
+        }
     }
 
     private static void pressSelect(final Context c) {
@@ -131,13 +178,21 @@ final class TizenProfileSkip {
             @Override public void run() {
                 boolean sent = false;
                 try {
-                    sent = LocalAdb.sendKeyEventViaAdbAsync(c, KeyEvent.KEYCODE_DPAD_CENTER);
-                } catch (Throwable ignored) { }
+                    // The blocking variant: the async one answers "true" as soon as it is queued.
+                    sent = LocalAdb.sendKeyEventSync(c, KeyEvent.KEYCODE_DPAD_CENTER);
+                } catch (Throwable t) {
+                    Log.w(TAG, "tizentube: ADB key failed: " + t);
+                }
                 if (!sent) {
+                    // Only works for a system / instrumented process; kept as a last resort.
                     try {
                         new android.app.Instrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
-                    } catch (Throwable ignored) { }
+                        sent = true;
+                    } catch (Throwable t) {
+                        Log.w(TAG, "tizentube: Instrumentation key failed: " + t);
+                    }
                 }
+                if (!sent) pressFailed = true;
             }
         }, "tizentube-profile").start();
     }

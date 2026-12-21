@@ -1671,6 +1671,28 @@ final class LocalAdb {
         return true;
     }
 
+    /**
+     * Same as {@link #sendKeyEventViaAdbAsync} but runs on the calling (background) thread and reports
+     * whether the key really reached adbd. The async version answers "true" as soon as it is queued,
+     * even when the connection then fails, which hides the failure from callers that need a fallback.
+     */
+    static boolean sendKeyEventSync(Context c, int keyCode) {
+        if (c == null || keyCode <= 0 || getAdbMode(c) == ADB_MODE_SECURE_CLOSE || !isPaired(c)) return false;
+        String cmd = "input keyevent " + keyCode;
+        String[] hosts = {"127.0.0.1", localLanIp()};
+        for (String h : hosts) {
+            if (h == null || h.isEmpty()) continue;
+            int port = resolveOpenPort(c, h, 350);
+            if (port <= 0) continue;
+            try {
+                runShellCommand(c, h, port, cmd);
+                return true;
+            } catch (Exception ignored) {
+            }
+        }
+        return false;
+    }
+
     static boolean sendLongPressKeyEventViaAdbAsync(Context c, int keyCode) {
         if (c == null || getAdbMode(c) == ADB_MODE_SECURE_CLOSE || keyCode <= 0 || !isPaired(c)) return false;
         new Thread(() -> {
