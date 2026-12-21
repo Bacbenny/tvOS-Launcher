@@ -28,6 +28,8 @@ final class TizenProfileSkip {
     private static final String KEY = "tizentube_skip_profile";
     private static final String KEY_SEEN = "tizentube_session_seen";
     private static final String TAG = "TvosMic";
+    /** Shows each decision as a short on-screen message so it can be read without logcat. Set false when done. */
+    private static final boolean DEBUG_TOAST = true;
     private static final long WARM_MS = 90_000L;   // in front this recently: probably still running
     private static final long WARM_EXTRA_MS = 3_000L; // a warm start gets longer before we trust "nothing plays"
     private static final int MAX_SEND_FAILS = 3;
@@ -48,10 +50,23 @@ final class TizenProfileSkip {
     private static int presses;
     private static Context app;
     private static volatile boolean pressFailed;
+    private static volatile boolean stopWatching;
     private static int sendFails;
     private static String lastSkipReason = "";
 
     private TizenProfileSkip() { }
+
+    private static void say(final Context c, final String msg) {
+        Log.d(TAG, "tizentube: " + msg);
+        if (!DEBUG_TOAST || c == null) return;
+        final Context a = c.getApplicationContext();
+        H.post(new Runnable() {
+            @Override public void run() {
+                try { android.widget.Toast.makeText(a, "TizenTube: " + msg, android.widget.Toast.LENGTH_LONG).show(); }
+                catch (Throwable ignored) { }
+            }
+        });
+    }
 
     /** On by default; stored under the key "tizentube_skip_profile" of the "tvos_voice" preferences. */
     static boolean enabled(Context c) {
@@ -85,10 +100,14 @@ final class TizenProfileSkip {
         if (pkg == null) pkg = resolvedPkg;
         if (!PKG.equals(pkg)) return;
         if (lastVoiceAt == 0 || SystemClock.uptimeMillis() - lastVoiceAt > VOICE_WINDOW_MS) {
-            Log.d(TAG, "tizentube: launched without a recent voice search, not watching");
+            say(c, "mở không qua tìm kiếm giọng nói gần đây nên không tự chọn tài khoản");
             return;
         }
-        if (!enabled(c)) return;
+        if (!enabled(c)) { say(c, "tính năng tự chọn tài khoản đang tắt"); return; }
+        if (!LocalAdb.canInjectKeys(c)) {
+            say(c, "chưa pair Local ADB hoặc thiếu quyền WRITE_SECURE_SETTINGS, không thể gửi phím OK");
+            return;
+        }
         arm(c.getApplicationContext());
     }
 
@@ -101,15 +120,28 @@ final class TizenProfileSkip {
         presses = 0;
         sendFails = 0;
         pressFailed = false;
+        stopWatching = false;
         lastSkipReason = "";
         Log.d(TAG, "tizentube: armed (warm=" + warmAtArm + ", adbMode=" + LocalAdb.getAdbMode(c)
                 + ", paired=" + LocalAdb.isPaired(c) + ")");
         final int gen = ++generation;
         H.removeCallbacksAndMessages(null);
+        // Secure Close mode keeps ADB off: switch it on now so it is ready by the time the picker shows.
+        final Context ac = c;
+        new Thread(new Runnable() {
+            @Override public void run() { LocalAdb.tempOpenAdb(ac); }
+        }, "tizentube-adb-open").start();
         H.postDelayed(new Runnable() {
             @Override public void run() {
                 if (gen != generation) return;
-                if (tick(gen)) H.postDelayed(this, TICK_MS);
+                if (!stopWatching && tick(gen)) {
+                    H.postDelayed(this, TICK_MS);
+                } else {
+                    final Context cc = app;
+                    new Thread(new Runnable() {
+                        @Override public void run() { LocalAdb.tempCloseAdb(cc); }
+                    }, "tizentube-adb-close").start();
+                }
             }
         }, 2_000L);
     }
@@ -120,7 +152,10 @@ final class TizenProfileSkip {
         if (c == null) return false;
         long now = SystemClock.uptimeMillis();
         long elapsed = now - armedAt;
-        if (elapsed > GIVE_UP_MS) return false;
+        if (elapsed > GIVE_UP_MS) {
+            if (presses == 0) say(c, "hết 30 giây mà chưa bấm lần nào (TizenTube không ở foreground hoặc đang phát)");
+            return false;
+        }
 
         // Only while TizenTube is the app in front (it takes a moment to come up after the launch).
         if (!PKG.equals(PowerService.lastForegroundAppPackage)) {
@@ -133,22 +168,13 @@ final class TizenProfileSkip {
             if (presses > 0) presses--;
             lastPressAt = 0;
             if (++sendFails >= MAX_SEND_FAILS) {
-                Log.w(TAG, "tizentube: the OK key could not be sent " + sendFails
-                        + " times (turn on Local ADB in the launcher settings); giving up");
+                say(c, "gửi phím OK qua ADB thất bại " + sendFails + " lần, bỏ cuộc");
                 return false;
             }
         }
 
         Boolean playing = isPlaying(c);
         if (Boolean.TRUE.equals(playing)) return false;  // the video runs: no picker (or it was passed)
-
-        // Playback cannot be read (notification access missing) and TizenTube was open a moment ago:
-        // it may already be playing, and OK would pause it. Without a reading we do not dare. When the
-        // state CAN be read (nothing plays) a warm start only gets a little more time before the press.
-        if (presses == 0 && warmAtArm && playing == null) {
-            skip("warm start and playback unreadable");
-            return false;
-        }
 
         long firstAt = playing == null ? FIRST_PRESS_MS + 1_000L : FIRST_PRESS_MS;
         if (warmAtArm) firstAt += WARM_EXTRA_MS;
@@ -159,32 +185,48 @@ final class TizenProfileSkip {
 
         presses++;
         lastPressAt = now;
-        Log.d(TAG, "tizentube: confirming the profile (press " + presses + ", playing=" + playing + ")");
-        pressSelect(c);
+        pressSelect(c, playing, warmAtArm);
         // Keep watching (cheap) so that a press that failed to send is retried, and a second one can follow
         // when playback is readable. Without a way to see playback, one press is all we dare (see "due").
         return true;
     }
 
-    private static void skip(String why) {
+    private static void skip(Context c, String why) {
         if (!why.equals(lastSkipReason)) {
             lastSkipReason = why;
-            Log.d(TAG, "tizentube: not pressing: " + why);
+            say(c, why);
         }
     }
 
-    private static void pressSelect(final Context c) {
+    private static void pressSelect(final Context c, final Boolean playingNow, final boolean warm) {
+        final int n = presses;
         new Thread(new Runnable() {
             @Override public void run() {
+                // MediaSessionManager unreadable (null): ask the system through ADB instead.
+                Boolean pb = playingNow;
+                if (pb == null) {
+                    pb = LocalAdb.adbPlaybackState(c, PKG);
+                    Log.d(TAG, "tizentube: playback read through ADB: " + pb);
+                }
+                if (Boolean.TRUE.equals(pb)) {
+                    say(c, "video đang phát, không cần chọn tài khoản");
+                    stopWatching = true;
+                    return;
+                }
+                if (pb == null && warm) {
+                    say(c, "TizenTube vừa mở và không đọc được trạng thái phát, không bấm để khỏi dừng video");
+                    stopWatching = true;
+                    return;
+                }
+                say(c, "gửi OK chọn tài khoản (lần " + n + ")");
                 boolean sent = false;
                 try {
-                    // The blocking variant: the async one answers "true" as soon as it is queued.
+                    // Blocking variant: opens ADB for a moment in Secure Close mode, reports real success.
                     sent = LocalAdb.sendKeyEventSync(c, KeyEvent.KEYCODE_DPAD_CENTER);
                 } catch (Throwable t) {
                     Log.w(TAG, "tizentube: ADB key failed: " + t);
                 }
                 if (!sent) {
-                    // Only works for a system / instrumented process; kept as a last resort.
                     try {
                         new android.app.Instrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
                         sent = true;
@@ -221,6 +263,7 @@ final class TizenProfileSkip {
             }
             return Boolean.FALSE;
         } catch (SecurityException e) {
+            Log.w(TAG, "tizentube: cannot read media sessions (notification access not granted): " + e.getMessage());
             return null;  // notification access not granted
         } catch (Throwable t) {
             return null;

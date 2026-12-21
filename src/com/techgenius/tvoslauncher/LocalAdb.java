@@ -1671,26 +1671,100 @@ final class LocalAdb {
         return true;
     }
 
+    private static volatile boolean tempOpened;
+
+    /** True when a key can be injected through ADB: Local ADB is paired, and either on or openable at will. */
+    static boolean canInjectKeys(Context c) {
+        if (c == null || !isPaired(c)) return false;
+        return getAdbMode(c) != ADB_MODE_SECURE_CLOSE || hasWriteSecureSettings(c);
+    }
+
     /**
-     * Same as {@link #sendKeyEventViaAdbAsync} but runs on the calling (background) thread and reports
-     * whether the key really reached adbd. The async version answers "true" as soon as it is queued,
-     * even when the connection then fails, which hides the failure from callers that need a fallback.
+     * Secure Close mode keeps ADB off, but WRITE_SECURE_SETTINGS lets the launcher switch it on for a
+     * moment. Remembers that it did so, so {@link #tempCloseAdb} only closes what this opened.
+     */
+    static void tempOpenAdb(Context c) {
+        if (c == null || getAdbMode(c) != ADB_MODE_SECURE_CLOSE || !hasWriteSecureSettings(c)) return;
+        try {
+            if (isUsbAdbSettingEnabled(c)) return;  // already on: not ours to close
+            Settings.Global.putInt(c.getContentResolver(), Settings.Global.ADB_ENABLED, 1);
+            tempOpened = true;
+        } catch (Throwable ignored) { }
+    }
+
+    static void tempCloseAdb(Context c) {
+        if (c == null || !tempOpened) return;
+        tempOpened = false;
+        try {
+            if (getAdbMode(c) == ADB_MODE_SECURE_CLOSE && hasWriteSecureSettings(c)) {
+                Settings.Global.putInt(c.getContentResolver(), Settings.Global.ADB_ENABLED, 0);
+                portReachable = false;
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    /** {host, port} of a reachable adbd, opening it temporarily in Secure Close mode; null if none. Blocking. */
+    private static Object[] openAdbEndpoint(Context c) {
+        if (!canInjectKeys(c)) return null;
+        boolean secure = getAdbMode(c) == ADB_MODE_SECURE_CLOSE;
+        if (secure) tempOpenAdb(c);
+        long end = android.os.SystemClock.uptimeMillis() + (secure ? 6000L : 0L);
+        while (true) {
+            for (String h : new String[]{"127.0.0.1", localLanIp()}) {
+                if (h == null || h.isEmpty()) continue;
+                int port = resolveOpenPort(c, h, 350);
+                if (port > 0) return new Object[]{h, port};
+            }
+            if (android.os.SystemClock.uptimeMillis() >= end) return null;
+            try { Thread.sleep(300L); } catch (InterruptedException e) { return null; }
+        }
+    }
+
+    /**
+     * Same as {@link #sendKeyEventViaAdbAsync} but runs on the calling (background) thread, also works in
+     * Secure Close mode (ADB is opened for the moment) and reports whether the key really reached adbd.
      */
     static boolean sendKeyEventSync(Context c, int keyCode) {
-        if (c == null || keyCode <= 0 || getAdbMode(c) == ADB_MODE_SECURE_CLOSE || !isPaired(c)) return false;
-        String cmd = "input keyevent " + keyCode;
-        String[] hosts = {"127.0.0.1", localLanIp()};
-        for (String h : hosts) {
-            if (h == null || h.isEmpty()) continue;
-            int port = resolveOpenPort(c, h, 350);
-            if (port <= 0) continue;
-            try {
-                runShellCommand(c, h, port, cmd);
-                return true;
-            } catch (Exception ignored) {
-            }
+        if (c == null || keyCode <= 0) return false;
+        Object[] ep = openAdbEndpoint(c);
+        if (ep == null) return false;
+        try {
+            runShellCommand(c, (String) ep[0], (Integer) ep[1], "input keyevent " + keyCode);
+            return true;
+        } catch (Exception e) {
+            return false;
         }
-        return false;
+    }
+
+    /**
+     * Whether {@code pkg} has a media session that is playing, read from "dumpsys media_session" through ADB.
+     * Used when MediaSessionManager cannot be read. TRUE/FALSE, or null when it cannot be told. Blocking.
+     */
+    static Boolean adbPlaybackState(Context c, String pkg) {
+        Object[] ep = openAdbEndpoint(c);
+        if (ep == null) return null;
+        String out;
+        try {
+            out = runShellCommandOutput(c, (String) ep[0], (Integer) ep[1], "dumpsys media_session", 10000);
+        } catch (Exception e) {
+            return null;
+        }
+        if (out == null || out.length() < 50 || !out.contains("PlaybackState") && !out.contains("Sessions")) return null;
+        boolean playing = false;
+        int from = 0;
+        String marker = "package=" + pkg;
+        while ((from = out.indexOf(marker, from)) >= 0) {
+            int next = out.indexOf("package=", from + marker.length());
+            String block = out.substring(from, next < 0 ? Math.min(out.length(), from + 4000) : next);
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("state=PlaybackState \\{state=(\\d+)").matcher(block);
+            if (m.find()) {
+                int st = Integer.parseInt(m.group(1));
+                if (st == 3 || st == 6 || st == 8) playing = true;  // playing, buffering, connecting
+            }
+            from += marker.length();
+        }
+        return playing;
     }
 
     static boolean sendLongPressKeyEventViaAdbAsync(Context c, int keyCode) {
