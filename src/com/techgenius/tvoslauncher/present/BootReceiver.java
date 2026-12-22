@@ -20,7 +20,8 @@ public class BootReceiver extends BroadcastReceiver {
 
     private static final String PREF_BOOT = "boot_prefs";
     private static final String KEY_LAUNCH_ON_BOOT = "launch_on_boot";
-    private static volatile boolean bootLaunchTriggeredThisSession = false;
+    private static final java.util.concurrent.atomic.AtomicBoolean BOOT_TRIGGERED =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
 
     private static SharedPreferences getDeviceBootPrefs(Context c) {
         if (Build.VERSION.SDK_INT >= 24) {
@@ -101,8 +102,9 @@ public class BootReceiver extends BroadcastReceiver {
 
     public static void triggerFastBootSequenceIfNeeded(Context context, boolean force) {
         if (context == null || (!force && !isLaunchOnBootEnabled(context))) return;
-        if (SystemClock.elapsedRealtime() > 180_000L && bootLaunchTriggeredThisSession) return;
-        bootLaunchTriggeredThisSession = true;
+        // Chỉ chạy chuỗi giành foreground MỘT lần mỗi tiến trình: LOCKED_BOOT/BOOT/USER_UNLOCKED/USER_PRESENT
+        // cùng tới trong 150 s đầu sẽ không còn kéo người dùng về Home nhiều lần.
+        if (!BOOT_TRIGGERED.compareAndSet(false, true)) return;
         final Context appCtx = context.getApplicationContext();
         launchHomeImmediately(appCtx);
         Handler h = new Handler(Looper.getMainLooper());
