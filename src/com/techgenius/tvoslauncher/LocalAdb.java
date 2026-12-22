@@ -1342,6 +1342,67 @@ final class LocalAdb {
         }
     }
 
+    private static final String PREF_MI_VC = "mi_voicecontrol";
+    private static final String KEY_MI_VC_DISABLED = "disabled_by_launcher";
+
+    /**
+     * Các gói "voicecontrol" của Xiaomi nội địa đang BẬT. Nếu để bật, trợ lý giọng nói của TV giành nút mic
+     * trên remote trước launcher nên lệnh giọng nói của launcher không chạy. Khớp theo tên gói chứa
+     * "voicecontrol" (không ghi cứng, vì tên gói khác nhau giữa các đời máy); loại trừ Google và Android.
+     */
+    static List<String> findEnabledMiVoiceControlPackages(Context c) {
+        List<String> out = new ArrayList<>();
+        if (c == null) return out;
+        try {
+            for (android.content.pm.ApplicationInfo ai
+                    : c.getPackageManager().getInstalledApplications(0)) {
+                String p = ai == null ? null : ai.packageName;
+                if (p == null || !ai.enabled) continue;
+                String low = p.toLowerCase(java.util.Locale.ROOT);
+                if (!low.contains("voicecontrol")) continue;
+                if (low.startsWith("com.google.") || low.startsWith("com.android.")
+                        || p.equals(c.getPackageName())) continue;
+                out.add(p);
+            }
+        } catch (Throwable ignored) { }
+        return out;
+    }
+
+    /** Lệnh gỡ/tắt voicecontrol, và ghi nhớ đúng những gói launcher đã xử lý để Thu hồi quyền khôi phục được. */
+    private static List<String> miVoiceControlDisableCmds(Context c) {
+        List<String> cmds = new ArrayList<>();
+        List<String> pkgs = findEnabledMiVoiceControlPackages(c);
+        if (pkgs.isEmpty()) return cmds;
+        java.util.Set<String> all = new java.util.HashSet<>(
+                c.getSharedPreferences(PREF_MI_VC, Context.MODE_PRIVATE)
+                        .getStringSet(KEY_MI_VC_DISABLED, new java.util.HashSet<String>()));
+        for (String p : pkgs) {
+            // Gỡ khỏi người dùng 0 (giữ dữ liệu, bật lại được): đúng trạng thái đã kiểm chứng trên TV Xiaomi
+            // nội địa, nơi com.xiaomi.voicecontrol chỉ hiện với `pm list packages -u`. Nếu ROM không cho gỡ
+            // thì lệnh tắt phía sau vẫn có tác dụng.
+            cmds.add("pm uninstall -k --user 0 " + p + " 2>/dev/null");
+            cmds.add("pm disable-user --user 0 " + p + " 2>/dev/null");
+            all.add(p);
+        }
+        c.getSharedPreferences(PREF_MI_VC, Context.MODE_PRIVATE).edit()
+                .putStringSet(KEY_MI_VC_DISABLED, all).apply();
+        return cmds;
+    }
+
+    /** Lệnh khôi phục các gói voicecontrol mà launcher đã gỡ/tắt (không đụng gói người dùng tự xử lý từ trước). */
+    private static List<String> miVoiceControlRestoreCmds(Context c) {
+        List<String> cmds = new ArrayList<>();
+        java.util.Set<String> all = c.getSharedPreferences(PREF_MI_VC, Context.MODE_PRIVATE)
+                .getStringSet(KEY_MI_VC_DISABLED, null);
+        if (all == null) return cmds;
+        for (String p : all) {
+            cmds.add("cmd package install-existing --user 0 " + p + " 2>/dev/null");
+            cmds.add("pm install-existing --user 0 " + p + " 2>/dev/null");
+            cmds.add("pm enable " + p + " 2>/dev/null");
+        }
+        return cmds;
+    }
+
     /** Lệnh dự phòng cho Xiaomi nội địa Android 10+ khi cách đặt Home chuẩn không có hiệu lực. */
     private static List<String> miHomeEscalationCmds(String pkg) {
         List<String> l = new ArrayList<>();
@@ -1414,6 +1475,8 @@ final class LocalAdb {
                 cmds.add("pm grant com.google.android.katniss android.permission.RECORD_AUDIO");
                 // Cho phép launcher đổi ngôn ngữ hệ thống (Google nhận giọng nói theo ngôn ngữ hệ thống).
                 cmds.add("pm grant " + c.getPackageName() + " android.permission.CHANGE_CONFIGURATION");
+                // Cùng bước đặt Home: tắt voicecontrol của Xiaomi để nút mic trên remote do launcher xử lý.
+                cmds.addAll(miVoiceControlDisableCmds(c));
             }
             // Remove stock home role holders first (fixes Android 11 TVs where add-role-holder fails if stock holds it)
             for (String stockPkg : Perms.getStockTvHomePackages()) {
@@ -1582,6 +1645,7 @@ final class LocalAdb {
                 cmds.add("pm enable com.android.tv.settings/.system.FallbackHome");
                 cmds.add("pm enable com.android.settings/.FallbackHome");
                 cmds.add("pm enable com.mitv.tvhome");
+                cmds.addAll(miVoiceControlRestoreCmds(appCtx));
             }
             cmds.add("settings put secure enabled_accessibility_services '" + cleanAccStr + "'");
             if (cleanAccStr.isEmpty()) {
@@ -1600,6 +1664,7 @@ final class LocalAdb {
                 try {
                     runShellCommandsOnHost(appCtx, h, port, cmds, null);
                     adbRan = true;
+                    appCtx.getSharedPreferences(PREF_MI_VC, Context.MODE_PRIVATE).edit().remove(KEY_MI_VC_DISABLED).apply();
                     break;
                 } catch (Exception ignored) { }
             }
@@ -1852,6 +1917,24 @@ final class LocalAdb {
             from += marker.length();
         }
         return playing;
+    }
+
+    /**
+     * Whether the window in focus belongs to {@code pkg}, read from "dumpsys window" through ADB. Used when the
+     * accessibility service's idea of the app in front may be out of date. TRUE/FALSE, null if unknown. Blocking.
+     */
+    static Boolean adbFocusIsPackage(Context c, String pkg) {
+        Object[] ep = openAdbEndpoint(c);
+        if (ep == null) return null;
+        try {
+            String out = runShellCommandOutput(c, (String) ep[0], (Integer) ep[1],
+                    "dumpsys window | grep -e mCurrentFocus -e mFocusedApp", 8000);
+            if (out == null || out.trim().isEmpty()) return null;
+            android.util.Log.d("TvosMic", "tizentube: focus: " + out.trim().replace('\n', ' '));
+            return out.contains(pkg);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     static boolean sendLongPressKeyEventViaAdbAsync(Context c, int keyCode) {
