@@ -1736,6 +1736,21 @@ final class LocalAdb {
         return true;
     }
 
+    /**
+     * Xiaomi nội địa (Android 9) tự tắt ADB mỗi lần khởi động. Ở chế độ Persistent, bật lại ngay khi máy khởi động
+     * xong (bằng WRITE_SECURE_SETTINGS, quyền đã cấp ở bước Setup) để các tính năng cần ADB hoạt động như trước
+     * mà không phải bật tay. Chế độ Secure Close cố ý để ADB tắt nên không đụng tới.
+     */
+    static void reopenAdbAfterBoot(Context c) {
+        if (c == null || getAdbMode(c) != ADB_MODE_PERSISTENT || !hasWriteSecureSettings(c)) return;
+        try {
+            if (!isUsbAdbSettingEnabled(c)) {
+                Settings.Global.putInt(c.getContentResolver(), Settings.Global.ADB_ENABLED, 1);
+                android.util.Log.d("TvosMic", "adb: bật lại ADB sau khi khởi động (chế độ Persistent)");
+            }
+        } catch (Throwable ignored) { }
+    }
+
     private static volatile boolean tempOpened;
 
     /** True when a key can be injected through ADB: Local ADB is paired, and either on or openable at will. */

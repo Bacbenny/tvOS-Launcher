@@ -759,7 +759,12 @@ final class PinLock {
                 }
                 cleanupResources.run();
             };
-            wm.addView(root, wlp);
+            if (!Ui.safeAddView(wm, root, wlp)) {
+                dismissRunner[0] = null;
+                if (activeCleanup == cleanupResources) activeCleanup = null;
+                cleanupResources.run();
+                return;
+            }
             activeWm = wm;
             activeOverlayRoot = root;
             btnGrid[0][0].post(() -> btnGrid[0][0].requestFocus());

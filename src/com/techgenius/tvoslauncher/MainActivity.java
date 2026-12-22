@@ -363,7 +363,8 @@ public class MainActivity extends Activity {
         buildChrome();
         try {
             // Luồng nền chỉ quét; cập nhật danh sách luôn trên main thread.
-            applyLoadedApps(appsTask.get(8, java.util.concurrent.TimeUnit.SECONDS));
+            // KHÔNG chặn main thread: chỉ lấy kết quả nếu đã xong (<= 400 ms), nếu chưa thì nạp async.
+            applyLoadedApps(appsTask.get(400, java.util.concurrent.TimeUnit.MILLISECONDS));
         } catch (Throwable e) {
             // Quét app lỗi/quá lâu: KHÔNG quét lại đồng bộ trên main thread (Launcher là HOME, crash = vòng lặp
             // crash). Hủy tác vụ cũ, dựng giao diện rỗng rồi nạp lại ở luồng nền.
@@ -1464,16 +1465,26 @@ public class MainActivity extends Activity {
 
     void setWallpaper(String style) {
         Bitmap wp = null;
-        if (wallPrefetch != null && style.equals(wallPrefetchStyle)) {
+        if (wallPrefetch != null && style.equals(wallPrefetchStyle) && wallPrefetch.isDone()) {
+            // Chỉ lấy khi đã xong: không bao giờ chờ trên main thread.
             try {
-                wp = wallPrefetch.get(6, java.util.concurrent.TimeUnit.SECONDS);
+                wp = wallPrefetch.get();
             } catch (Exception ignored) {
-                // generate below
-                try { wallPrefetch.cancel(false); } catch (Throwable ignored2) { }
             }
         }
+        if (wp == null && wallPrefetch != null && !wallPrefetch.isDone()
+                && style.equals(wallPrefetchStyle) && wallView != null) {
+            // Chưa xong: để nền tối, nạp xong sẽ gắn bằng refreshWallpaperAsync.
+            final java.util.concurrent.FutureTask<Bitmap> pf = wallPrefetch;
+            wallPrefetch = null;
+            refreshWallpaperAsync(pf);
+            return;
+        }
         wallPrefetch = null;
-        if (wp == null) wp = makeWallpaper(style);
+        if (wp == null) {
+            refreshWallpaperAsync();
+            return;
+        }
         applyWallpaper(wp);
     }
 
@@ -1481,10 +1492,19 @@ public class MainActivity extends Activity {
 
     /** Đổi hình nền định kỳ: giải mã ảnh ở luồng nền để không giật. */
     private void refreshWallpaperAsync() {
+        refreshWallpaperAsync(null);
+    }
+
+    /** Nếu có bản dựng sẵn đang chạy thì chờ nó Ở LUỒNG NỀN (tối đa 6 s), không tạo lại hai lần. */
+    private void refreshWallpaperAsync(final java.util.concurrent.FutureTask<Bitmap> prefetch) {
         final String style = wallStyle;
         final int gen = wallGen;
         io.execute(() -> {
-            final Bitmap wp = makeWallpaper(style);
+            Bitmap pre = null;
+            if (prefetch != null) {
+                try { pre = prefetch.get(6, java.util.concurrent.TimeUnit.SECONDS); } catch (Throwable ignored) { }
+            }
+            final Bitmap wp = pre != null ? pre : makeWallpaper(style);
             handler.post(() -> {
                 if (isDestroyed() || gen != wallGen || !style.equals(wallStyle)
                         || Scenes.isScenesLook(this)) return;

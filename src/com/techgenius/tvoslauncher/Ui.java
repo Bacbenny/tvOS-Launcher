@@ -262,4 +262,16 @@ public final class Ui {
             return false;
         });
     }
+
+    /** addView an toàn: BadTokenException/IllegalStateException (service/Activity đã chết) không làm sập tiến trình. */
+    public static boolean safeAddView(WindowManager wm, android.view.View v, WindowManager.LayoutParams lp) {
+        if (wm == null || v == null) return false;
+        try {
+            wm.addView(v, lp);
+            return true;
+        } catch (WindowManager.BadTokenException | IllegalStateException | SecurityException e) {
+            android.util.Log.w("tvOSLauncher", "addView failed: " + e);
+            return false;
+        }
+    }
 }

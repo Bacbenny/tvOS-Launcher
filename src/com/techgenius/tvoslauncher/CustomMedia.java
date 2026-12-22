@@ -59,7 +59,11 @@ public final class CustomMedia {
     private static volatile File pendingPickedFile;
     private static volatile Uri pendingPickedUri;
 
-    private static final Map<String, Bitmap> ICON_CACHE = new HashMap<>();
+    /** Giới hạn theo byte (8 MB) để vài chục icon tuỳ chỉnh không ăn hết RAM trên TV 1-2 GB. */
+    private static final android.util.LruCache<String, Bitmap> ICON_CACHE =
+            new android.util.LruCache<String, Bitmap>(8 * 1024 * 1024) {
+                @Override protected int sizeOf(String k, Bitmap b) { return b == null ? 0 : b.getByteCount(); }
+            };
     private static final Map<Integer, Bitmap> cachedSceneWalls = new HashMap<>();
     private static final Map<Integer, Long> cachedSceneWallTs = new HashMap<>();
     private static final Map<Integer, Bitmap> cachedSceneFgs = new HashMap<>();
@@ -162,7 +166,7 @@ public final class CustomMedia {
         File f = iconFile(c, key, pkg);
         if (!f.exists() || f.length() == 0) return null;
         try {
-            Bitmap b = BitmapFactory.decodeFile(f.getAbsolutePath());
+            Bitmap b = decodeBitmapFromFile(f, 256, 256);
             if (b != null) {
                 synchronized (ICON_CACHE) {
                     ICON_CACHE.put(sk, b);
@@ -3347,7 +3351,7 @@ public final class CustomMedia {
 
     /** Drops cached static bitmap references on memory trim so GC can reclaim them when backgrounded. */
     public static void clearTransientCaches() {
-        synchronized (ICON_CACHE) { ICON_CACHE.clear(); }
+        synchronized (ICON_CACHE) { ICON_CACHE.evictAll(); }
         synchronized (cachedSceneWalls) { cachedSceneWalls.clear(); cachedSceneWallTs.clear(); }
         synchronized (cachedSceneFgs) { cachedSceneFgs.clear(); cachedSceneFgTs.clear(); }
         synchronized (cachedClassicWalls) { cachedClassicWalls.clear(); cachedClassicWallTsMap.clear(); }

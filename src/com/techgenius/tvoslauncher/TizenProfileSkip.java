@@ -24,20 +24,23 @@ import java.util.List;
  */
 final class TizenProfileSkip {
     static final String PKG = "io.gh.reisxd.tizentube.cobalt";
+    /** Google's own YouTube for Android TV is the same Cobalt app and shows the same picker. */
+    static final String PKG_YT = "com.google.android.youtube.tv";
+    /** The app of the launch being watched (the launcher opens either one, by the Settings choice or by what is installed). */
+    private static volatile String activePkg = PKG;
+
+    private static boolean isTarget(String p) {
+        return PKG.equals(p) || PKG_YT.equals(p);
+    }
     private static final String PREFS = "tvos_voice";
     private static final String KEY = "tizentube_skip_profile";
     private static final String KEY_SEEN = "tizentube_session_seen";
     private static final String TAG = "TvosMic";
-    /** Shows each decision as a short on-screen message so it can be read without logcat. Set false when done. */
-    private static final boolean DEBUG_TOAST = true;
+    /** On-screen messages for each decision (debugging only). Off in releases: the same lines go to logcat, tag TvosMic. */
+    private static final boolean DEBUG_TOAST = false;
     private static final long WARM_MS = 90_000L;   // in front this recently: probably still running
     private static final long WARM_EXTRA_MS = 3_000L; // a warm start gets longer before we trust "nothing plays"
     private static final int MAX_SEND_FAILS = 3;
-    // First profile of the picker, as a fraction of the screen (3 entries: profile, kids, add account).
-    // Entries are centred and about 0.177 of the screen width apart, so with N entries the first sits at
-    // 0.5 - (N-1)/2 * 0.177.
-    private static final float TAP_X = 0.323f;
-    private static final float TAP_Y = 0.50f;
 
     private static final long VOICE_WINDOW_MS = 180_000L;  // a search this recent counts as a voice search
     private static final long FIRST_PRESS_MS = 5_000L;     // earliest moment the picker can be assumed
@@ -69,7 +72,7 @@ final class TizenProfileSkip {
         final Context a = c.getApplicationContext();
         H.post(new Runnable() {
             @Override public void run() {
-                try { android.widget.Toast.makeText(a, "TizenTube: " + msg, android.widget.Toast.LENGTH_LONG).show(); }
+                try { android.widget.Toast.makeText(a, "YouTube: " + msg, android.widget.Toast.LENGTH_LONG).show(); }
                 catch (Throwable ignored) { }
             }
         });
@@ -86,7 +89,7 @@ final class TizenProfileSkip {
 
     /** Called by the accessibility service whenever an app comes to the front. */
     static void noteForeground(String pkg) {
-        if (PKG.equals(pkg)) lastFgAt = SystemClock.uptimeMillis();
+        if (isTarget(pkg)) lastFgAt = SystemClock.uptimeMillis();
     }
 
     /** A phrase was just spoken (to the launcher or through the Assistant). */
@@ -105,13 +108,14 @@ final class TizenProfileSkip {
         String pkg = i.getPackage();
         if (pkg == null && i.getComponent() != null) pkg = i.getComponent().getPackageName();
         if (pkg == null) pkg = resolvedPkg;
-        if (!PKG.equals(pkg)) return;
+        if (!isTarget(pkg)) return;
+        activePkg = pkg;
         if (lastVoiceAt == 0 || SystemClock.uptimeMillis() - lastVoiceAt > VOICE_WINDOW_MS) {
             say(c, "mở không qua tìm kiếm giọng nói gần đây nên không tự chọn tài khoản");
             return;
         }
         if (!enabled(c)) { say(c, "tính năng tự chọn tài khoản đang tắt"); return; }
-        if (!PowerService.canTap() && !LocalAdb.canInjectKeys(c)) {
+        if (!LocalAdb.canInjectKeys(c)) {
             say(c, "không gửi được phím OK: Local ADB chưa pair"
                     + (LocalAdb.getAdbMode(c) == LocalAdb.ADB_MODE_SECURE_CLOSE && LocalAdb.isPaired(c)
                     ? ", launcher đang ở Secure Mode nhưng chưa có quyền WRITE_SECURE_SETTINGS. Vào Cài đặt > chế độ ADB > chọn Persistent (hoặc cấp lại quyền)"
@@ -134,18 +138,17 @@ final class TizenProfileSkip {
         undoPress = false;
         nextCheckAt = 0;
         lastSkipReason = "";
-        Log.d(TAG, "tizentube: armed (warm=" + warmAtArm + ", adbMode=" + LocalAdb.getAdbMode(c)
+        Log.d(TAG, "tizentube: armed for " + activePkg + " (warm=" + warmAtArm + ", adbMode=" + LocalAdb.getAdbMode(c)
                 + ", paired=" + LocalAdb.isPaired(c) + ", writeSecure=" + LocalAdb.hasWriteSecureSettings(c)
-                + ", usbAdbOn=" + LocalAdb.isUsbAdbSettingEnabled(c) + ", canTap=" + PowerService.canTap() + ")");
+                + ", usbAdbOn=" + LocalAdb.isUsbAdbSettingEnabled(c) + ")");
         final int gen = ++generation;
         H.removeCallbacksAndMessages(null);
         // Secure Close mode keeps ADB off: switch it on now so it is ready by the time the picker shows.
         final Context ac = c;
         new Thread(new Runnable() {
             @Override public void run() {
-                // With WRITE_SECURE_SETTINGS the real OK key is the dependable route, so get adbd ready now
-                // (Android 9: no Wireless debugging). Without it, or with ADB unavailable, a tap is used.
-                if (LocalAdb.hasWriteSecureSettings(ac) || !PowerService.canTap()) LocalAdb.prepareTemp(ac);
+                // The OK key goes through ADB: get adbd ready now (Android 9: no Wireless debugging).
+                LocalAdb.prepareTemp(ac);
             }
         }, "tizentube-adb-open").start();
         H.postDelayed(new Runnable() {
@@ -170,13 +173,24 @@ final class TizenProfileSkip {
         long now = SystemClock.uptimeMillis();
         long elapsed = now - armedAt;
         if (elapsed > GIVE_UP_MS) {
-            if (presses == 0) say(c, "hết 45 giây mà chưa bấm lần nào (TizenTube không ở foreground hoặc đang phát)");
+            if (presses == 0) {
+                say(c, "hết 45 giây mà chưa bấm lần nào. Lý do cuối: "
+                        + (lastSkipReason.isEmpty() ? "Trợ năng không báo TizenTube ở trước màn hình" : lastSkipReason));
+            }
             return false;
         }
 
-        // Only while TizenTube is the app in front (it takes a moment to come up after the launch).
-        if (!PKG.equals(PowerService.lastForegroundAppPackage)) {
-            return elapsed < 10_000L || presses > 0 && elapsed < GIVE_UP_MS;
+        // TizenTube takes a moment to come up after the launch. The accessibility service reports the app in
+        // front only when a window changes, so after an overlay it can be stale: past 10 seconds the real focus
+        // is asked from the system through ADB (in the press thread) instead of giving up without a word.
+        final String fg = PowerService.lastForegroundAppPackage;
+        final boolean fgSure = activePkg.equals(fg);
+        if (!fgSure) {
+            if (elapsed < 10_000L) return true;
+            if (!LocalAdb.canInjectKeys(c)) {
+                skip(c, "Trợ năng báo app đang ở trước là '" + fg + "' chứ không phải TizenTube, và không có ADB để kiểm tra lại");
+                return true;
+            }
         }
 
         // A press that could not be delivered does not count: try again on the next tick.
@@ -210,13 +224,13 @@ final class TizenProfileSkip {
         if (warmAtArm) firstAt += WARM_EXTRA_MS;
         boolean due = presses == 0
                 ? elapsed >= firstAt
-                : presses == 1 && (playing != null || LocalAdb.canInjectKeys(c) || PowerService.canTap())
+                : presses == 1 && (playing != null || LocalAdb.canInjectKeys(c))
                         && now - lastPressAt >= SECOND_PRESS_GAP_MS;
         if (!due) return true;
 
         presses++;
         lastPressAt = now;
-        pressSelect(c, playing, warmAtArm);
+        pressSelect(c, playing, warmAtArm, !fgSure);
         // Keep watching (cheap) so that a press that failed to send is retried, and a second one can follow
         // when playback is readable. Without a way to see playback, one press is all we dare (see "due").
         return true;
@@ -229,14 +243,25 @@ final class TizenProfileSkip {
         }
     }
 
-    private static void pressSelect(final Context c, final Boolean playingNow, final boolean warm) {
+    private static void pressSelect(final Context c, final Boolean playingNow, final boolean warm,
+                                    final boolean verifyFocus) {
         final int n = presses;
         new Thread(new Runnable() {
             @Override public void run() {
+                if (verifyFocus) {
+                    Boolean f = LocalAdb.adbFocusIsPackage(c, activePkg);
+                    if (!Boolean.TRUE.equals(f)) {
+                        skip(c, "chưa xác nhận được TizenTube đang ở trước màn hình (Trợ năng báo '"
+                                + PowerService.lastForegroundAppPackage + "', ADB: " + f + ")");
+                        undoPress = true;
+                        return;
+                    }
+                    Log.d(TAG, "tizentube: Trợ năng báo lệch nhưng ADB xác nhận TizenTube đang ở trước");
+                }
                 // MediaSessionManager unreadable (null): ask the system through ADB instead.
                 Boolean pb = playingNow;
                 if (pb == null) {
-                    pb = LocalAdb.adbPlaybackState(c, PKG);
+                    pb = LocalAdb.adbPlaybackState(c, activePkg);
                     Log.d(TAG, "tizentube: playback read through ADB: " + pb);
                 }
                 if (Boolean.TRUE.equals(pb)) {
@@ -251,16 +276,6 @@ final class TizenProfileSkip {
                     return;
                 }
                 boolean sent = false;
-                // Real key through ADB first when the launcher can open ADB by itself (certain to work in Cobalt);
-                // the tap goes first otherwise, and is the second attempt after a key.
-                boolean keyFirst = LocalAdb.hasWriteSecureSettings(c) && LocalAdb.canInjectKeys(c);
-                boolean tryTap = keyFirst ? n >= 2 : n == 1;
-                if (tryTap && PowerService.canTap()) {
-                    // In-process, like the FallbackHome escape: tap the first profile through accessibility.
-                    sent = PowerService.tapAtFraction(TAP_X, TAP_Y);
-                    say(c, sent ? "đã chạm vào tài khoản đầu tiên" : "không chạm được (chưa bật quyền cử chỉ cho dịch vụ trợ năng)");
-                    if (sent) return;
-                }
                 say(c, "gửi OK chọn tài khoản (lần " + n + ")");
                 try {
                     // Blocking variant: opens ADB for a moment in Secure Close mode, reports real success.
@@ -293,7 +308,7 @@ final class TizenProfileSkip {
             List<MediaController> list = msm.getActiveSessions(new ComponentName(c, MediaWatchService.class));
             if (list == null) return null;
             for (MediaController mc : list) {
-                if (mc == null || !PKG.equals(mc.getPackageName())) continue;
+                if (mc == null || !activePkg.equals(mc.getPackageName())) continue;
                 if (!sessionSeen(c)) {
                     c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_SEEN, true).apply();
                 }

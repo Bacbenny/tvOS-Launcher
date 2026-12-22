@@ -2137,7 +2137,7 @@ public final class ControlPanelOverlay {
         if (isBlurryBgMode(svc) && android.os.Build.VERSION.SDK_INT >= 31) {
             try { wlp.setBlurBehindRadius(dp(u, 32)); } catch (Throwable ignored) {}
         }
-        wm.addView(backdrop, wlp);
+        if (!Ui.safeAddView(wm, backdrop, wlp)) return;
         backdrop.setAlpha(0f);
         card.setScaleX(0.94f);
         card.setScaleY(0.94f);
@@ -2782,7 +2782,7 @@ public final class ControlPanelOverlay {
         if (isBlurryBgMode(hostCtx) && android.os.Build.VERSION.SDK_INT >= 31) {
             try { wlp.setBlurBehindRadius(dp(u, 32)); } catch (Throwable ignored) {}
         }
-        wm.addView(backdrop, wlp);
+        if (!Ui.safeAddView(wm, backdrop, wlp)) return;
         backdrop.setAlpha(0f);
         card.setScaleX(0.94f);
         card.setScaleY(0.94f);

@@ -644,6 +644,7 @@ final class SearchPanel {
             return;
         }
         accum.setLength(0);
+        restartCount = 0;
         try {
             startSession(true);
         } catch (Exception e) {
@@ -711,6 +712,7 @@ final class SearchPanel {
     /** Text already recognized in earlier sessions of the same button hold. */
     final StringBuilder accum = new StringBuilder();
     boolean restartPending;
+    int restartCount;
     final Runnable restartRun = () -> {
         if (!restartPending) return;
         restartPending = false;
@@ -769,7 +771,10 @@ final class SearchPanel {
         restartPending = true;
         warmUp();  // the next session of this hold starts on an already connected recognizer
         host.handler().removeCallbacks(restartRun);
-        host.handler().postDelayed(restartRun, spare != null ? 40 : 150);
+        // Backoff: giữ phím mà không nói thì giãn dần (150 -> 2400 ms) thay vì tạo recognizer mỗi 40-150 ms.
+        long base = spare != null ? 40L : 150L;
+        long delay = Math.min(2400L, base << Math.min(4, restartCount++));
+        host.handler().postDelayed(restartRun, delay);
     }
 
     /** The button was released between two sessions: search what was recognized so far. */
@@ -981,7 +986,8 @@ final class SearchPanel {
         boolean stale() { return id != sessionId; }
 
         @Override public void onReadyForSpeech(Bundle b) { if (!stale()) markReady(); }
-        @Override public void onBeginningOfSpeech() { if (!stale()) markReady(); }
+        // restartCount được đặt lại khi nhận được tiếng nói (onBeginningOfSpeech) hoặc khi bắt đầu lần giữ phím mới
+        @Override public void onBeginningOfSpeech() { if (!stale()) { restartCount = 0; markReady(); } }
         @Override public void onBufferReceived(byte[] buf) { }
         @Override public void onEndOfSpeech() { }
         @Override public void onEvent(int type, Bundle b) { }
@@ -2381,7 +2387,7 @@ final class SearchPanel {
         closed = true;
         hideSoftKeyboard();
         if (recognizer != null) {
-            recognizer.destroy();
+            try { recognizer.destroy(); } catch (Throwable ignored) { }
             recognizer = null;
         }
         host.handler().removeCallbacks(fetch);
