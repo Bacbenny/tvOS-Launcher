@@ -214,6 +214,8 @@ public class MainActivity extends Activity {
     View dockRow;
     boolean returningFromSettings;
     final java.util.concurrent.ExecutorService io = Ui.newIdlePool(1, 20L, "home-io");
+    /** Tải ảnh/mạng tách riêng khỏi `io` để mạng chập chờn không làm trễ resolveApps/noteLaunched. */
+    final java.util.concurrent.ExecutorService netIo = Ui.newIdlePool(2, 20L, "home-net");
     /** Tải lại danh sách app (PackageManager, icon, banner) ngoài luồng chính; tuần tự để giữ đúng thứ tự. */
     final java.util.concurrent.ExecutorService appsExec = Ui.newIdlePool(1, 20L, "home-apps");
     final Runnable heroAdvance = () -> {
@@ -769,6 +771,7 @@ public class MainActivity extends Activity {
         try { HomeDashboard.dismissActiveDialog(); } catch (Throwable ignored) { }
         stopSway(null);
         io.shutdownNow();
+        netIo.shutdownNow();
         appsExec.shutdownNow();
         if (sceneHome != null) {
             sceneHome.sceneView.releaseCache();
@@ -1499,7 +1502,7 @@ public class MainActivity extends Activity {
     private void refreshWallpaperAsync(final java.util.concurrent.FutureTask<Bitmap> prefetch) {
         final String style = wallStyle;
         final int gen = wallGen;
-        io.execute(() -> {
+        final Runnable work = () -> {
             Bitmap pre = null;
             if (prefetch != null) {
                 try { pre = prefetch.get(6, java.util.concurrent.TimeUnit.SECONDS); } catch (Throwable ignored) { }
@@ -1510,7 +1513,10 @@ public class MainActivity extends Activity {
                         || Scenes.isScenesLook(this)) return;
                 applyWallpaper(wp);
             });
-        });
+        };
+        // `io` chỉ có 1 luồng (resolveApps, noteLaunched...): đừng để việc CHỜ ảnh nền chặn hàng đợi đó.
+        if (prefetch != null) new Thread(work, "tvos-wallpaper-wait").start();
+        else io.execute(work);
     }
 
     private void applyWallpaper(Bitmap wp) {
@@ -2707,7 +2713,7 @@ public class MainActivity extends Activity {
         if (!(same && items.get(keep).title.equals(curTitle))) showHero(keep, 0);
         else for (int j = 0; j < heroDots.getChildCount(); j++) heroDots.getChildAt(j).setAlpha(j == keep ? 1f : 0.35f);
         List<Suggestions.Item> pre = items;
-        io.execute(() -> {
+        netIo.execute(() -> {
             for (Suggestions.Item it : pre) {
                 Suggestions.image(this, it.backdrop, "w1280", 64);  // downloads to disk; tiny decode
                 Suggestions.logoFor(this, it);
@@ -2769,7 +2775,7 @@ public class MainActivity extends Activity {
             heroDots.getChildAt(i).animate().alpha(i == index ? 1f : 0.35f).setDuration(250).start();
         }
         int want = index;
-        io.execute(() -> {
+        netIo.execute(() -> {
             Bitmap raw = Suggestions.image(this, it.backdrop, "w1280", Math.min(1280, screenW));
             Bitmap bd = "news".equals(it.type) ? bakeNews(raw) : bakeScrims(raw);
             Bitmap bdBlur = Ui.glassBackdrop(bd, 160, 90);
@@ -3141,7 +3147,7 @@ public class MainActivity extends Activity {
         }
         activeClassicCwPkg = pkg;
         final int gen = ++classicCwLoadGen;
-        io.execute(() -> {
+        netIo.execute(() -> {
             List<SceneHome.WatchCardData> list = sceneHome.loadWatchCardsForPackage(pkg);
             handler.post(() -> {
                 if (gen != classicCwLoadGen || !pkg.equals(activeClassicCwPkg) || folderMode || Scenes.isScenesLook(this)) {
@@ -3871,7 +3877,7 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(100), dp(56));
             lp.rightMargin = dp(10);
             heroStrip.addView(th, lp);
-            io.execute(() -> {
+            netIo.execute(() -> {
                 Bitmap b = Suggestions.image(this, it.backdrop, "w300", 240);
                 if (b != null) handler.post(() -> iv.setImageBitmap(b));
             });

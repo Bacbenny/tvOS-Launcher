@@ -726,11 +726,11 @@ final class Suggestions {
                 try {
                     if (con.getResponseCode() != 200) return null;
                     byte[] data = readAll(con.getInputStream());
-                    File tmp = new File(dir, f.getName() + ".part");
+                    File tmp = new File(dir, f.getName() + "." + Thread.currentThread().getId() + ".part");
                     try (OutputStream os = new FileOutputStream(tmp)) {
                         os.write(data);
                     }
-                    tmp.renameTo(f);
+                    if (!tmp.renameTo(f)) tmp.delete();  // luồng khác đã ghi xong cùng file
                 } finally {
                     con.disconnect();
                 }

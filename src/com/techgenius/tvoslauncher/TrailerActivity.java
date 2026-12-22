@@ -115,6 +115,7 @@ public final class TrailerActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        try { if (controls != null) controls.hide(); } catch (Throwable ignored) { }
         if (video != null) video.stopPlayback();
         super.onDestroy();
     }

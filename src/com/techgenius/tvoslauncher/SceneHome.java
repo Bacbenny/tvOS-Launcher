@@ -940,7 +940,7 @@ final class SceneHome {
             }
         }
         final int gen = ++shelfLoadGen;
-        host.io.execute(() -> {
+        host.netIo.execute(() -> {
             if (curPkg != null && !curPkg.isEmpty()) {
                 List<WatchCardData> curCards = loadWatchCardsForPackage(curPkg);
                 pkgWatchCache.put(curPkg, curCards);
@@ -1046,7 +1046,7 @@ final class SceneHome {
         }
         final int gen = ++shelfLoadGen;
         final String targetPkg = pkg;
-        host.io.execute(() -> {
+        host.netIo.execute(() -> {
             List<WatchCardData> fresh = loadWatchCardsForPackage(targetPkg);
             pkgWatchCache.put(targetPkg, fresh);
             host.handler.post(() -> {
@@ -1396,7 +1396,7 @@ final class SceneHome {
             final ImageView thumbIv = card.findViewWithTag(WATCH_THUMB);
             final String url = d.backdropUrl;
             if (thumbIv != null) {
-                host.io.execute(() -> {
+                host.netIo.execute(() -> {
                     Bitmap b = shelfThumbs.get(url);
                     if (b == null) {
                         b = loadShelfThumb(url, d.live);

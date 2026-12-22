@@ -39,14 +39,18 @@ final class AirPlayGuard {
         Handler h = new Handler(Looper.getMainLooper());
         // After waking, give Wi-Fi a moment before asking the network.
         h.postDelayed(() -> new Thread(() -> {
-            boolean visible = visibleOnNetwork(c);
+            boolean v0;
+            try { v0 = visibleOnNetwork(c); } catch (Throwable t) { v0 = true; }  // không chắc => không restart
+            final boolean visible = v0;
             h.post(() -> {
                 busy = false;
                 if (visible) return;
                 android.util.Log.i("TvHome", "AirPlay not answering on the network; restarting it");
                 restart(c);
                 h.postDelayed(() -> new Thread(() -> {
-                    if (!visibleOnNetwork(c)) h.post(() -> launchBriefly(c));
+                    boolean again;
+                    try { again = visibleOnNetwork(c); } catch (Throwable t) { again = true; }
+                    if (!again) h.post(() -> launchBriefly(c));
                     lastCheck = System.currentTimeMillis();
                 }).start(), 8000);
             });

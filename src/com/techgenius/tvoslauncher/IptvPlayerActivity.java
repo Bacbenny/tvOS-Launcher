@@ -68,7 +68,7 @@ public final class IptvPlayerActivity extends Activity {
             finish();
             return;
         }
-        index = startIndex;
+        index = Math.max(0, Math.min(startIndex, playlist.size() - 1));
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);

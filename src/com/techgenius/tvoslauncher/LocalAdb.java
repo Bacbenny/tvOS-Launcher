@@ -706,8 +706,9 @@ final class LocalAdb {
         // 3. Fallback to Local ADB in Persistent ADB Mode only if Keep Alive (or forceNow) is active and already paired
         if (!isPaired(appCtx)) return;
         if (!forceNow && !isKeepAliveEnabled(appCtx)) return;
-        if (repairInProgress) return;
         long now = android.os.SystemClock.uptimeMillis();
+        // cờ tự hết hạn sau 2 phút phòng thread sửa quyền chết bất thường
+        if (repairInProgress && (lastRepairAttemptMs <= 0L || (now - lastRepairAttemptMs) < 120_000L)) return;
         if (!forceNow && lastRepairAttemptMs > 0L && (now - lastRepairAttemptMs) < REPAIR_COOLDOWN_MS) {
             return;
         }
@@ -728,6 +729,9 @@ final class LocalAdb {
             return;
         }
         new Thread(() -> {
+            final boolean[] reported = {false};
+            final Callback guarded = (ok, msg) -> { reported[0] = true; if (cb != null) cb.onResult(ok, msg); };
+            try {
             String pkg = c.getPackageName();
             String existingAcc = "";
             try {
@@ -748,12 +752,17 @@ final class LocalAdb {
                     runShellCommand(c, h, port, script);
                     portReachable = true;
                     setPaired(c, true);
-                    if (cb != null) cb.onResult(true, null);
+                    guarded.onResult(true, null);
                     return;
                 } catch (Exception ignored) {
                 }
             }
-            if (cb != null) cb.onResult(false, "PORT_CLOSED");
+            guarded.onResult(false, "PORT_CLOSED");
+            } catch (Throwable t) {
+                android.util.Log.w("tvOSLauncher", "repairAccessibilityOnly", t);
+            } finally {
+                if (!reported[0]) guarded.onResult(false, "ERROR");  // không để repairInProgress kẹt true
+            }
         }, "local-adb-acc").start();
     }
 
