@@ -104,6 +104,11 @@ public class BootReceiver extends BroadcastReceiver {
         if (context == null || (!force && !isLaunchOnBootEnabled(context))) return;
         // Chỉ chạy chuỗi giành foreground MỘT lần mỗi tiến trình: LOCKED_BOOT/BOOT/USER_UNLOCKED/USER_PRESENT
         // cùng tới trong 150 s đầu sẽ không còn kéo người dùng về Home nhiều lần.
+        // Trước khi mở khóa (LOCKED_BOOT) MainActivity chưa chạy được: không được "tiêu" cờ.
+        if (Build.VERSION.SDK_INT >= 24) {
+            android.os.UserManager um = context.getSystemService(android.os.UserManager.class);
+            if (um != null && !um.isUserUnlocked()) return;
+        }
         if (!BOOT_TRIGGERED.compareAndSet(false, true)) return;
         final Context appCtx = context.getApplicationContext();
         launchHomeImmediately(appCtx);
