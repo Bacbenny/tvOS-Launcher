@@ -1600,6 +1600,8 @@
     <string name="adb_wifi_toast_paired_keep_on">"Paired! Keep Wireless Debugging ON and enter the Connect Port if permissions weren\'t granted yet."</string>
     <string name="adb_wifi_waiting_mdns">"Waiting for pairing port via mDNS…"</string>
     <string name="bm_search_overlay">"Search (Overlay)"</string>
+    <string name="bm_voice_hold">"Voice search"</string>
+    <string name="text_hold_key">"Hold key"</string>
     <string name="bm_vol_fix_mode_3">"Mode 3 (Onn TV Box / Zero-Overshoot)"</string>
     <string name="cal_add_event">"Add Event"</string>
     <string name="cal_add_event_dialog_title">"Add Calendar Event"</string>
