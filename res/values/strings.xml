@@ -1776,4 +1776,5 @@
     <string name="voice_youtube_app_title">Voice: YouTube app</string>
     <string name="voice_youtube_auto">Auto (TizenTube, then YouTube)</string>
     <string name="voice_no_assistant">This TV has no assistant to answer that</string>
+    <string name="restore_failed">Stock Home / voice control not restored. Turn on ADB and try again before uninstalling.</string>
 </resources>
