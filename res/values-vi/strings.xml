@@ -1754,4 +1754,5 @@
     <string name="voice_youtube_app_title">Giọng nói: ứng dụng YouTube</string>
     <string name="voice_youtube_auto">Tự động (TizenTube, rồi YouTube)</string>
     <string name="voice_no_assistant">Máy không có trợ lý nào để trả lời câu này</string>
+    <string name="restore_failed">Chưa khôi phục được Home gốc / voicecontrol. Hãy bật ADB rồi thử lại trước khi gỡ app.</string>
 </resources>
