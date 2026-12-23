@@ -806,7 +806,7 @@ final class SearchPanel {
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, langTag)
                 .putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", new String[]{isTr || vi || I18n.isRtl(a) ? "en-US" : "hi-IN"})
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                 .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, a.getPackageName())
                 .putExtra(RecognizerIntent.EXTRA_PROMPT, I18n.resourceString(a, R.string.text_say_a_movie_show_or_app));
         if (VoiceCommands.isHeld()) {
@@ -1018,6 +1018,8 @@ final class SearchPanel {
             if (stale()) return;
             String t = first(b);
             if (closed) return;
+            // Chỉ cả câu (không có phần đã gom trước) mới được chọn theo phương án thay thế.
+            if (accum.length() == 0) t = best(b);
             if (listening && !stopRequested && VoiceCommands.isHeld()) {
                 // Ended on a pause but the button is still held: keep the text and go on listening.
                 if (!t.isEmpty()) {
@@ -1072,6 +1074,11 @@ final class SearchPanel {
             }
         }
 
+        String best(Bundle b) {
+            return VoiceCommands.pickBest(
+                    b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION), host.apps());
+        }
+
         String first(Bundle b) {
             ArrayList<String> r = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
             return r == null || r.isEmpty() || r.get(0) == null ? "" : r.get(0).trim();
@@ -1081,12 +1088,21 @@ final class SearchPanel {
     void onVoice(Intent data) {
         if (data == null) return;
         ArrayList<String> r = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-        if (r != null && !r.isEmpty() && r.get(0) != null) onSpoken(r.get(0).trim());
+        String t = VoiceCommands.pickBest(r, host.apps());
+        if (!t.isEmpty()) onSpoken(t);
     }
 
     /** A final spoken sentence: open the named app, otherwise search for it. */
     void onSpoken(String text) {
         TizenProfileSkip.markVoice();
+        String channel = VoiceCommands.channelTarget(text);
+        if (channel != null) {
+            NetTvWidget.Channel ch = NetTvWidget.findByVoice(channel);
+            if (ch != null && NetTvWidget.playByVoice(a, ch)) {
+                host.onExternalLaunched();
+                return;
+            }
+        }
         MainActivity.AppEntry e = VoiceCommands.match(text, host.apps());
         if (e != null) {
             Runnable open = () -> {
@@ -1098,8 +1114,20 @@ final class SearchPanel {
             else PinLock.guardAppLaunch(a, e.pkg, e.label, open);
             return;
         }
-        String name = VoiceCommands.target(text);
-        String q = name != null ? name : text.toLowerCase();
+        if (channel == null) {
+            String video = VoiceCommands.videoTarget(text);
+            Intent out = video != null ? VoiceCommands.videoIntent(a, video)
+                    : VoiceCommands.isQuestion(text) ? VoiceCommands.assistantIntent(a, text) : null;
+            if (out != null) {
+                Runnable go = () -> {
+                    if (Suggestions.start(a, out)) host.onExternalLaunched();
+                    else host.toast(I18n.resourceString(a, R.string.text_voice_input_isn_t_available_on_this_tv));
+                };
+                PinLock.guardAppLaunch(a, out.getPackage(), null, go);
+                return;
+            }
+        }
+        String q = channel != null ? channel : VoiceCommands.searchQuery(text);
         // Same text as the partial already on screen: keep its running search instead of restarting it.
         if (!q.equalsIgnoreCase(q())) setQuery(q);
         String key = q().toLowerCase();

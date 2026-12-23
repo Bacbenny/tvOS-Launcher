@@ -104,6 +104,7 @@ public class SearchOverlayActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         overridePendingTransition(0, 0);
+        if (redirectIfLocked()) return;
         activeRef = new WeakReference<>(this);
 
         if (getWindow() != null) {
@@ -163,9 +164,20 @@ public class SearchOverlayActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (redirectIfLocked()) return;
         if (search != null && !closing) {
             handleIntentExtras(intent);
         }
+    }
+
+    /** ASSIST / nút mic không được vượt khóa PIN lúc khởi động. */
+    private boolean redirectIfLocked() {
+        if (!PinLock.needsBootUnlock(this)) return false;
+        try {
+            startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Throwable ignored) { }
+        finish();
+        return true;
     }
 
     private void handleIntentExtras(Intent intent) {
