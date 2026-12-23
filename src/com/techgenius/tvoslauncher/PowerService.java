@@ -157,7 +157,7 @@ public class PowerService extends AccessibilityService {
     public static boolean onBootOrPackageReplaced(Context c, boolean isLockedBoot) {
         // Xiaomi nội địa tắt ADB mỗi lần khởi động: ở chế độ Persistent thì bật lại ngay (idempotent, gọi ở mọi sự kiện boot).
         if (c != null) {
-            try { LocalAdb.reopenAdbAfterBoot(c); } catch (Throwable ignored) { }
+            try { LocalAdb.reopenAdbAfterBoot(c); LocalAdb.scheduleReopenAdbAfterBoot(c); } catch (Throwable ignored) { }
         }
         if (c == null || isLockedBoot) return false;
         Context appCtx = c.getApplicationContext();
@@ -490,6 +490,8 @@ public class PowerService extends AccessibilityService {
         instance = this;
         LocalAdb.onAccessibilityServiceConnected();
         serviceConnectedElapsedMs = SystemClock.elapsedRealtime();
+        // Trợ năng luôn được hệ thống bind khi boot (kể cả khi broadcast boot không tới): bật lại ADB ở chế độ Persistent.
+        try { LocalAdb.scheduleReopenAdbAfterBoot(this); } catch (Throwable ignored) { }
 
         // If "Launch Automatically on System Boot" is enabled and the system just booted,
         // AccessibilityService connects much earlier than BOOT_COMPLETED on many TVs: launch Home immediately!

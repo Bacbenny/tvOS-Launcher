@@ -1751,13 +1751,40 @@ final class LocalAdb {
      * mà không phải bật tay. Chế độ Secure Close cố ý để ADB tắt nên không đụng tới.
      */
     static void reopenAdbAfterBoot(Context c) {
-        if (c == null || getAdbMode(c) != ADB_MODE_PERSISTENT || !hasWriteSecureSettings(c)) return;
+        if (c == null) return;
+        final int mode = getAdbMode(c);
+        final boolean secure = hasWriteSecureSettings(c);
+        if (mode != ADB_MODE_PERSISTENT || !secure) {
+            android.util.Log.d("TvosMic", "adb: không bật lại ADB (mode=" + mode + ", writeSecure=" + secure + ")");
+            return;
+        }
         try {
             if (!isUsbAdbSettingEnabled(c)) {
                 Settings.Global.putInt(c.getContentResolver(), Settings.Global.ADB_ENABLED, 1);
                 android.util.Log.d("TvosMic", "adb: bật lại ADB sau khi khởi động (chế độ Persistent)");
             }
-        } catch (Throwable ignored) { }
+        } catch (Throwable t) {
+            android.util.Log.w("TvosMic", "adb: bật lại ADB thất bại", t);
+        }
+    }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean REOPEN_SCHEDULED =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /**
+     * Xiaomi có thể tắt ADB MUỘN hơn lúc BOOT_COMPLETED tới, và broadcast boot có thể không được giao. Gọi từ cả
+     * PowerService (Trợ năng luôn lên khi boot) lẫn BootReceiver; thử lại vài lần trong 5 phút đầu sau boot.
+     * Idempotent, chỉ tác dụng ở chế độ Persistent có WRITE_SECURE_SETTINGS.
+     */
+    static void scheduleReopenAdbAfterBoot(Context c) {
+        if (c == null) return;
+        if (android.os.SystemClock.elapsedRealtime() > 300_000L) return;   // không can thiệp khi người dùng tắt tay về sau
+        if (!REOPEN_SCHEDULED.compareAndSet(false, true)) return;
+        final Context app = c.getApplicationContext() != null ? c.getApplicationContext() : c;
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        for (long d : new long[]{0L, 10_000L, 30_000L, 60_000L, 120_000L}) {
+            h.postDelayed(() -> { try { reopenAdbAfterBoot(app); } catch (Throwable ignored) { } }, d);
+        }
     }
 
     private static volatile boolean tempOpened;
