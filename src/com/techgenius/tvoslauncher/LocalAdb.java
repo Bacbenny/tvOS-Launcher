@@ -1343,12 +1343,13 @@ final class LocalAdb {
 
     /** TV Xiaomi nội địa: có launcher gốc com.mitv.tvhome (kể cả khi đã bị tắt hoặc gỡ cho người dùng này). */
     static boolean isMiTvChina(Context c) {
-        try {
-            c.getPackageManager().getApplicationInfo("com.mitv.tvhome", android.content.pm.PackageManager.GET_UNINSTALLED_PACKAGES);
-            return true;
-        } catch (Throwable ignored) {
-            return false;
+        for (String p : new String[]{"com.mitv.tvhome", "com.xiaomi.tv.launcher"}) {
+            try {
+                c.getPackageManager().getApplicationInfo(p, android.content.pm.PackageManager.GET_UNINSTALLED_PACKAGES);
+                return true;
+            } catch (Throwable ignored) { }
         }
+        return false;
     }
 
     private static final String PREF_MI_VC = "mi_voicecontrol";
@@ -1486,6 +1487,109 @@ final class LocalAdb {
         }
     }
 
+    private static final String KEY_HOMES_DISABLED = "disabled_homes";
+
+    /** Đặt Home cho TV Xiaomi nội địa, đúng trình tự 3 phần của TV Launcher Safe MI. */
+    private static void setXiaomiHome(Context c, String h, int port, Callback cb) throws Exception {
+        String pkg = c.getPackageName();
+        String comp = pkg + "/" + MainActivity.class.getName();
+        setIntentionalRevokeActive(c, false);
+
+        // Mở thử trước khi tắt bất cứ thứ gì.
+        runShellCommand(c, h, port, "pm enable " + pkg);
+        String test = runShellCommandOutput(c, h, port, "am start -n " + comp + " 2>&1");
+        if (test.toLowerCase(java.util.Locale.ROOT).contains("error")) {
+            if (cb != null) cb.onResult(false, test.trim());
+            return;
+        }
+        portReachable = true;
+        setPaired(c, true);
+
+        List<String> setHome = new ArrayList<>();
+        setHome.add("cmd package set-home-activity --user 0 " + comp);
+        setHome.add("cmd package set-home-activity " + comp);
+        setHome.add("cmd role add-role-holder --user 0 android.app.role.HOME " + pkg + " 2>/dev/null");
+        List<String> setupDone = new ArrayList<>();
+        setupDone.add("settings put global disable_back_home_whitelist disable");
+        setupDone.add("settings put global device_provisioned 1");
+        setupDone.add("settings put secure user_setup_complete 1");
+        setupDone.add("settings put secure tv_user_setup_complete 1");
+        setupDone.add("pm clear-preferred-activities com.android.tv.settings");
+        setupDone.add("pm clear-preferred-activities com.android.settings");
+
+        List<String> cmds = new ArrayList<>(setupDone);
+        cmds.addAll(setHome);
+        cmds.add("dumpsys deviceidle whitelist +" + pkg);
+        cmds.add("cmd appops set " + pkg + " RUN_IN_BACKGROUND allow");
+        cmds.add("cmd appops set " + pkg + " START_FOREGROUND allow");
+        cmds.add("pm grant " + pkg + " android.permission.WRITE_SECURE_SETTINGS");
+        cmds.add("pm grant " + pkg + " android.permission.RECORD_AUDIO");
+        cmds.add("pm grant com.google.android.katniss android.permission.RECORD_AUDIO");
+        cmds.add("pm grant " + pkg + " android.permission.CHANGE_CONFIGURATION");
+        // Phần 2: bật Trợ năng.
+        String acc = Settings.Secure.getString(c.getContentResolver(), "enabled_accessibility_services");
+        cmds.add("settings put secure enabled_accessibility_services '"
+                + buildCleanAccessibilityServicesList(c, acc) + "'");
+        cmds.add("settings put secure accessibility_enabled 1");
+        cmds.addAll(miVoiceControlDisableCmds(c));
+        runShellCommandsOnHost(c, h, port, cmds, null);
+
+        // Phần 1: tắt MỌI launcher gốc đang nhận Home (không chỉ Mi Home).
+        String homes = runShellCommandOutput(c, h, port,
+                "cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.HOME");
+        java.util.Set<String> off = new java.util.LinkedHashSet<>();
+        for (String line : homes.split("\n")) {
+            line = line.trim();
+            int slash = line.indexOf('/');
+            if (slash <= 0 || line.indexOf(' ') >= 0) continue;
+            String p = line.substring(0, slash);
+            if (p.equals(pkg) || p.equals("android") || p.equals("com.android.settings")
+                    || p.equals("com.android.tv.settings") || p.equals("com.android.provision")
+                    || line.toLowerCase(java.util.Locale.ROOT).contains("fallbackhome")) continue;
+            off.add(p);
+        }
+        // Ghi nhớ trước khi tắt để Thu hồi quyền bật lại được.
+        java.util.Set<String> saved = new java.util.HashSet<>(c.getSharedPreferences(PREF_MI_VC, Context.MODE_PRIVATE)
+                .getStringSet(KEY_HOMES_DISABLED, new java.util.HashSet<String>()));
+        saved.addAll(off);
+        c.getSharedPreferences(PREF_MI_VC, Context.MODE_PRIVATE).edit().putStringSet(KEY_HOMES_DISABLED, saved).commit();
+        cmds = new ArrayList<>();
+        for (String p : off) {
+            cmds.add("pm clear-preferred-activities " + p);
+            cmds.add("pm disable-user --user 0 " + p);
+        }
+        cmds.addAll(setHome);
+        // Phần 3: FallbackHome.
+        cmds.addAll(setupDone);
+        cmds.add("am force-stop com.android.tv.settings");
+        cmds.add("pm disable-user --user 0 com.android.tv.settings/.system.FallbackHome");
+        cmds.add("pm disable-user --user 0 com.android.settings/.FallbackHome");
+        cmds.addAll(setHome);
+        cmds.add("am start -a android.intent.action.MAIN -c android.intent.category.HOME");
+        String now;
+        try {
+            runShellCommandsOnHost(c, h, port, cmds, null);
+            now = runShellCommandOutput(c, h, port,
+                    "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME");
+        } catch (Exception e) {
+            // Đứt giữa chừng: cố bật lại launcher gốc.
+            for (String p : off) {
+                try { runShellCommand(c, h, port, "pm enable " + p); } catch (Exception ignored) { }
+            }
+            throw e;
+        }
+        if (now.contains(pkg + "/")) {
+            if (cb != null) cb.onResult(true, null);
+            return;
+        }
+        // Không thành: bật lại launcher gốc để không bị màn hình đen.
+        cmds = new ArrayList<>();
+        for (String p : off) cmds.add("pm enable " + p);
+        cmds.add("am start -a android.intent.action.MAIN -c android.intent.category.HOME");
+        runShellCommandsOnHost(c, h, port, cmds, null);
+        if (cb != null) cb.onResult(false, "HOME = " + now.trim());
+    }
+
     static void setDefaultLauncherViaAdb(Context c, Callback cb) {
         new Thread(() -> {
             String pkg = c.getPackageName();
@@ -1560,6 +1664,15 @@ final class LocalAdb {
                 if (h == null || h.isEmpty()) continue;
                 int port = resolveOpenPort(c, h, 800);
                 if (port <= 0) continue;
+                if (miChina) {
+                    try {
+                        setXiaomiHome(c, h, port, cb);
+                        return;
+                    } catch (Exception e) {
+                        lastErr = e;
+                        continue;
+                    }
+                }
                 try {
                     if (miChina) {
                         String test = runShellCommandOutput(c, h, port,
@@ -1709,6 +1822,10 @@ final class LocalAdb {
                 cmds.add("pm enable com.android.tv.settings/.system.FallbackHome");
                 cmds.add("pm enable com.android.settings/.FallbackHome");
                 cmds.add("pm enable com.mitv.tvhome");
+                for (String p : appCtx.getSharedPreferences(PREF_MI_VC, Context.MODE_PRIVATE)
+                        .getStringSet(KEY_HOMES_DISABLED, new java.util.HashSet<String>())) {
+                    cmds.add("pm enable " + p);
+                }
                 cmds.addAll(miVoiceControlRestoreCmds(appCtx));
             }
             cmds.add("settings put secure enabled_accessibility_services '" + cleanAccStr + "'");
