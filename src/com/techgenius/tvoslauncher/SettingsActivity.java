@@ -2500,7 +2500,7 @@ public class SettingsActivity extends Activity {
                             list.postDelayed(this::refreshAll, 350);
                             list.postDelayed(this::refreshAll, 900);
                         }
-                        showStatusMsg(msg);
+                        showStatusMsg(success ? msg : I18n.resourceString(this, R.string.restore_failed));
                     }));
                 })
                 .setNegativeButton(I18n.resourceString(SettingsActivity.this, R.string.text_cancel), null)
@@ -2544,6 +2544,12 @@ public class SettingsActivity extends Activity {
             try {
                 progress.dismiss();
             } catch (Throwable ignored) {
+            }
+            if (!success) {
+                // Chưa khôi phục Mi Home / voicecontrol: không mở gỡ cài đặt.
+                android.widget.Toast.makeText(this, I18n.resourceString(this, R.string.restore_failed),
+                        android.widget.Toast.LENGTH_LONG).show();
+                return;
             }
             android.net.Uri pkgUri = android.net.Uri.parse("package:" + getPackageName());
             Intent uninstall = new Intent(Intent.ACTION_DELETE, pkgUri)

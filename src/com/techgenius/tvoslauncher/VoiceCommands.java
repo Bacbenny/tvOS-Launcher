@@ -146,6 +146,14 @@ final class VoiceCommands {
     }
 
     private static void start(Context c, boolean retried) {
+        if (PinLock.needsBootUnlock(c)) {
+            // Chưa nhập PIN hồ sơ sau khi khởi động: về Home để hỏi PIN, không mở tìm kiếm.
+            held = false;
+            try {
+                c.startActivity(new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (Throwable ignored) { }
+            return;
+        }
         if (SearchOverlayActivity.isClosing() && !retried) {
             // The overlay is fading out and would swallow the press: start again once it is gone.
             final Context app = c.getApplicationContext();

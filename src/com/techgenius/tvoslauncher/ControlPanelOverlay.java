@@ -2644,7 +2644,7 @@ public final class ControlPanelOverlay {
         RecentAppsOverlay.dismiss();
         SearchOverlayActivity.dismissActive();
         Context appCtx = c.getApplicationContext();
-        if (LocalAdb.runPowerCommandViaAdbAsync(appCtx, "svc power reboot || reboot")) {
+        if (LocalAdb.runPowerCommandViaAdbAsync(appCtx, "svc power reboot || reboot", () -> openNativePowerMenu(appCtx))) {
             return;
         }
         openNativePowerMenu(c);
@@ -2657,7 +2657,7 @@ public final class ControlPanelOverlay {
         RecentAppsOverlay.dismiss();
         SearchOverlayActivity.dismissActive();
         Context appCtx = c.getApplicationContext();
-        if (LocalAdb.runPowerCommandViaAdbAsync(appCtx, "svc power shutdown || reboot -p")) {
+        if (LocalAdb.runPowerCommandViaAdbAsync(appCtx, "svc power shutdown || reboot -p", () -> openNativePowerMenu(appCtx))) {
             return;
         }
         openNativePowerMenu(c);

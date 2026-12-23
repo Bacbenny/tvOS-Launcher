@@ -1377,11 +1377,27 @@ final class LocalAdb {
         return out;
     }
 
+    /** True khi còn dịch vụ / màn hình nhận giọng nói khác ngoài các gói sắp bị tắt. */
+    private static boolean hasOtherRecognizer(Context c, List<String> excluded) {
+        try {
+            android.content.pm.PackageManager pm = c.getPackageManager();
+            for (android.content.pm.ResolveInfo ri : pm.queryIntentServices(
+                    new android.content.Intent(android.speech.RecognitionService.SERVICE_INTERFACE), 0)) {
+                if (ri.serviceInfo != null && !excluded.contains(ri.serviceInfo.packageName)) return true;
+            }
+            for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(
+                    new android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH), 0)) {
+                if (ri.activityInfo != null && !excluded.contains(ri.activityInfo.packageName)) return true;
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
     /** Lệnh gỡ/tắt voicecontrol, và ghi nhớ đúng những gói launcher đã xử lý để Thu hồi quyền khôi phục được. */
     private static List<String> miVoiceControlDisableCmds(Context c) {
         List<String> cmds = new ArrayList<>();
         List<String> pkgs = findEnabledMiVoiceControlPackages(c);
-        if (pkgs.isEmpty()) return cmds;
+        if (pkgs.isEmpty() || !hasOtherRecognizer(c, pkgs)) return cmds;
         java.util.Set<String> all = new java.util.HashSet<>(
                 c.getSharedPreferences(PREF_MI_VC, Context.MODE_PRIVATE)
                         .getStringSet(KEY_MI_VC_DISABLED, new java.util.HashSet<String>()));
@@ -1416,8 +1432,6 @@ final class LocalAdb {
     private static List<String> miHomeEscalationCmds(String pkg) {
         List<String> l = new ArrayList<>();
         l.add("pm disable-user --user 0 com.mitv.tvhome");
-        l.add("pm disable-user --user 0 com.android.tv.settings/.system.FallbackHome");
-        l.add("pm disable-user --user 0 com.android.settings/.FallbackHome");
         l.add("cmd package set-home-activity --user 0 " + pkg + "/.MainActivity");
         l.add("am start -a android.intent.action.MAIN -c android.intent.category.HOME");
         return l;
@@ -1464,15 +1478,23 @@ final class LocalAdb {
         return false;
     }
 
+    private static void restoreMiHome(Context c, String host, int port) {
+        try {
+            runShellCommand(c, host, port, "pm enable com.mitv.tvhome");
+        } catch (Exception e) {
+            android.util.Log.w("tvOSLauncher", "restoreMiHome", e);
+        }
+    }
+
     static void setDefaultLauncherViaAdb(Context c, Callback cb) {
         new Thread(() -> {
             String pkg = c.getPackageName();
             List<String> cmds = new ArrayList<>();
             // TV Xiaomi nội địa: đánh dấu Setup đã xong trước khi đổi Home.
             boolean miChina = isMiTvChina(c);
-            // Android 9 trở xuống: không có RoleManager, Mi Home hay giành lại Home -> tắt Mi Home + FallbackHome ngay.
+            // Android 9 trở xuống: không có RoleManager, Mi Home hay giành lại Home -> tắt Mi Home ngay.
             // Android 10+: thử cách chuẩn trước; chỉ khi không thành mới tắt (xem miHomeEscalationCmds bên dưới).
-            boolean fallbackFirst = miChina && android.os.Build.VERSION.SDK_INT <= android.os.Build.VERSION_CODES.P;
+            boolean fallbackFirst = miChina;
             if (miChina) {
                 cmds.add("settings put global device_provisioned 1");
                 cmds.add("settings put secure user_setup_complete 1");
@@ -1510,16 +1532,15 @@ final class LocalAdb {
                 cmds.add("settings put secure accessibility_enabled 1");
             }
 
-            // Chỉ tắt FallbackHome sau khi đã đặt launcher này làm Home.
+            // FallbackHome: ADB shell không tắt được riêng một component; PowerService xử lý khi nó hiện lên.
             if (miChina) {
                 if (fallbackFirst) {
                     cmds.add("pm disable-user --user 0 com.mitv.tvhome");
                 }
                 cmds.add("am force-stop com.android.tv.settings");
-                if (fallbackFirst) {
-                    cmds.add("pm disable-user --user 0 com.android.tv.settings/.system.FallbackHome");
-                    cmds.add("pm disable-user --user 0 com.android.settings/.FallbackHome");
-                }
+                // Theo cách của TV Launcher Safe MI (ROM Xiaomi nội địa).
+                cmds.add("pm disable-user --user 0 com.android.tv.settings/.system.FallbackHome");
+                cmds.add("pm disable-user --user 0 com.android.settings/.FallbackHome");
                 cmds.add("settings put global disable_back_home_whitelist disable");
                 cmds.add("dumpsys deviceidle whitelist +" + pkg);
                 cmds.add("appops set " + pkg + " RUN_IN_BACKGROUND allow");
@@ -1528,7 +1549,7 @@ final class LocalAdb {
                 cmds.add("settings put secure enabled_accessibility_services '"
                         + buildCleanAccessibilityServicesList(c, acc) + "'");
                 cmds.add("settings put secure accessibility_enabled 1");
-                // Đặt Home lại lần hai, khi Mi Home và FallbackHome đã tắt.
+                // Đặt Home lại lần hai, khi Mi Home đã tắt.
                 cmds.add("cmd package set-home-activity --user 0 " + pkg + "/.MainActivity");
                 cmds.add("am start -a android.intent.action.MAIN -c android.intent.category.HOME");
             }
@@ -1540,10 +1561,19 @@ final class LocalAdb {
                 int port = resolveOpenPort(c, h, 800);
                 if (port <= 0) continue;
                 try {
+                    if (miChina) {
+                        String test = runShellCommandOutput(c, h, port,
+                                "am start -n " + pkg + "/" + MainActivity.class.getName() + " 2>&1");
+                        if (test.toLowerCase(java.util.Locale.ROOT).contains("error")) {
+                            // Dừng ở đây để không bị màn hình đen.
+                            if (cb != null) cb.onResult(false, test.trim());
+                            return;
+                        }
+                    }
                     runShellCommandsOnHost(c, h, port, cmds, null);
                     portReachable = true;
                     setPaired(c, true);
-                    // Xiaomi nội địa Android 10+: cách chuẩn không ăn thì mới dùng FallbackHome như Android 9.
+                    // Xiaomi nội địa Android 10+: cách chuẩn không ăn thì mới tắt Mi Home.
                     if (miChina && !fallbackFirst && !waitHomeResolvedToUs(c, 3000L)) {
                         try {
                             runShellCommandsOnHost(c, h, port, miHomeEscalationCmds(pkg), null);
@@ -1552,6 +1582,10 @@ final class LocalAdb {
                             // Giữ nguyên kết quả cách chuẩn; Home Fix bên dưới vẫn là lưới an toàn.
                         }
                     }
+                    // Vẫn chưa thành Home: bật lại Mi Home để TV không bị mất Home.
+                    if (miChina && !waitHomeResolvedToUs(c, 3000L)) {
+                        restoreMiHome(c, h, port);
+                    }
                     // On Android 11 TVs where the OS still ignores ROLE_HOME, also enable Home Button Fix if Accessibility is ready
                     if (!Perms.isDefaultHome(c)) {
                         ButtonMapper.setHomeFixEnabled(c, true);
@@ -1559,9 +1593,11 @@ final class LocalAdb {
                             repairPermissionsViaSecureSettings(c);
                         }
                     }
-                    if (cb != null) cb.onResult(true, null);
+                    if (cb != null) cb.onResult(true, miChina && !Perms.isDefaultHome(c) ? "HOME_FIX" : null);
                     return;
                 } catch (Exception e) {
+                    // Chuỗi lệnh đứt giữa chừng: cố bật lại Mi Home nếu launcher chưa làm Home.
+                    if (miChina && !homeResolvedToUs(c)) restoreMiHome(c, h, port);
                     lastErr = e;
                 }
             }
@@ -1575,6 +1611,23 @@ final class LocalAdb {
                 cb.onResult(false, lastErr != null ? lastErr.getMessage() : "PORT_CLOSED");
             }
         }, "local-adb-home").start();
+    }
+
+    private static boolean miRestored(Context c) {
+        List<String> pkgs = new ArrayList<>(c.getSharedPreferences(PREF_MI_VC, Context.MODE_PRIVATE)
+                .getStringSet(KEY_MI_VC_DISABLED, new java.util.HashSet<String>()));
+        // Mi Home đã bị người dùng tự gỡ từ trước thì không coi là lỗi khôi phục.
+        try {
+            if (!c.getPackageManager().getApplicationInfo("com.mitv.tvhome", 0).enabled) return false;
+        } catch (Throwable ignored) { }
+        for (String p : pkgs) {
+            try {
+                if (!c.getPackageManager().getApplicationInfo(p, 0).enabled) return false;
+            } catch (Throwable t) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -1651,6 +1704,8 @@ final class LocalAdb {
             List<String> cmds = new ArrayList<>();
             // Khôi phục Home gốc trước khi gỡ vai trò Home của launcher này.
             if (isMiTvChina(appCtx)) {
+                cmds.add("pm enable com.android.tv.settings");
+                cmds.add("pm enable com.android.settings");
                 cmds.add("pm enable com.android.tv.settings/.system.FallbackHome");
                 cmds.add("pm enable com.android.settings/.FallbackHome");
                 cmds.add("pm enable com.mitv.tvhome");
@@ -1673,11 +1728,16 @@ final class LocalAdb {
                 try {
                     runShellCommandsOnHost(appCtx, h, port, cmds, null);
                     adbRan = true;
-                    appCtx.getSharedPreferences(PREF_MI_VC, Context.MODE_PRIVATE).edit().remove(KEY_MI_VC_DISABLED).apply();
                     break;
                 } catch (Exception ignored) { }
             }
-            if (cb != null) cb.onResult(true, (adbRan || localUpdated) ? "ADB_AND_LOCAL" : "LOCAL_ONLY");
+            // Kiểm tra thật sự đã khôi phục chưa; chưa thì giữ danh sách để thử lại.
+            boolean restored = !isMiTvChina(appCtx) || miRestored(appCtx);
+            if (restored) {
+                appCtx.getSharedPreferences(PREF_MI_VC, Context.MODE_PRIVATE).edit().remove(KEY_MI_VC_DISABLED).apply();
+            }
+            if (cb != null) cb.onResult(restored,
+                    !restored ? "RESTORE_FAILED" : (adbRan || localUpdated) ? "ADB_AND_LOCAL" : "LOCAL_ONLY");
         }, "local-adb-revoke").start();
     }
 
@@ -2011,7 +2071,7 @@ final class LocalAdb {
      * Executes a power command (such as {@code svc power reboot} or {@code svc power shutdown})
      * asynchronously over paired Local ADB when not in Secure Close mode.
      */
-    static boolean runPowerCommandViaAdbAsync(Context c, String shellCmd) {
+    static boolean runPowerCommandViaAdbAsync(Context c, String shellCmd, Runnable onFail) {
         if (c == null || getAdbMode(c) == ADB_MODE_SECURE_CLOSE || shellCmd == null || shellCmd.isEmpty() || !isPaired(c)) {
             return false;
         }
@@ -2028,6 +2088,7 @@ final class LocalAdb {
                 } catch (Exception ignored) {
                 }
             }
+            if (onFail != null) onFail.run();  // không gửi được lệnh: mở phương án dự phòng
         }, "local-adb-power").start();
         return true;
     }
