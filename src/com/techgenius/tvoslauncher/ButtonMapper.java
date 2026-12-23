@@ -37,6 +37,8 @@ public final class ButtonMapper {
     public static final String TARGET_RECENT_APPS = "recent_apps";
     public static final String TARGET_INPUTS_OVERLAY = "inputs_overlay";
     public static final String TARGET_SEARCH_OVERLAY = "search_overlay";
+    /** Tìm kiếm giọng nói. Gán cho "Giữ phím": nhấn giữ = nghe, thả ra = xử lý (như phím mic). Gán cho 1x/2x/3x: nghe một lượt. */
+    public static final String TARGET_VOICE_HOLD = "voice_hold";
     public static final String TARGET_AMBIENT = "ambient";
     public static final String TARGET_LOCK_SCREEN = "lock_screen";
     public static final String TARGET_ALL_APPS = "all_apps";
@@ -103,6 +105,8 @@ public final class ButtonMapper {
     public static final int TAP_SINGLE = 1;
     public static final int TAP_DOUBLE = 2;
     public static final int TAP_TRIPLE = 3;
+    /** Giữ phím (nhấn giữ quá ngưỡng): hành động riêng, tách khỏi 1x/2x/3x. */
+    public static final int TAP_HOLD = 4;
 
     /** Mode 1 (Default): Original standard volume hold repeat timing (320ms delay, no IR pulse-burst injection). */
     public static final int VOLUME_FIX_MODE_1 = 1;
@@ -112,6 +116,8 @@ public final class ButtonMapper {
     public static final int VOLUME_FIX_MODE_3 = 3;
 
     private static final long MULTI_TAP_WINDOW_MS = 300L;
+    /** Giữ phím lâu hơn mức này thì tính là "Giữ phím". */
+    private static final long HOLD_THRESHOLD_MS = 450L;
     private static final String PREFS = "button_mapper";
     private static final String KEY_ORDER = "mapped_keys";
     private static final String KEY_VOLUME_HOLD_FIX = "volume_hold_fix";
@@ -120,6 +126,8 @@ public final class ButtonMapper {
 
     private static final Map<Integer, Integer> pendingTapCounts = new HashMap<>();
     private static final Map<Integer, Runnable> pendingTapRunnables = new HashMap<>();
+    private static final Map<Integer, Runnable> pendingHoldRunnables = new HashMap<>();
+    private static final Map<Integer, Boolean> holdFired = new HashMap<>();
 
     public interface KeyCaptureListener {
         void onKeyCaptured(int keyCode);
@@ -322,7 +330,8 @@ public final class ButtonMapper {
     public static boolean hasAnyMapping(Context c, int keyCode) {
         return !getTarget(c, keyCode, TAP_SINGLE).isEmpty()
                 || !getTarget(c, keyCode, TAP_DOUBLE).isEmpty()
-                || !getTarget(c, keyCode, TAP_TRIPLE).isEmpty();
+                || !getTarget(c, keyCode, TAP_TRIPLE).isEmpty()
+                || !getTarget(c, keyCode, TAP_HOLD).isEmpty();
     }
 
     public static String getTarget(Context c, int keyCode) {
@@ -375,6 +384,7 @@ public final class ButtonMapper {
         ed.remove("key_" + keyCode + "_1");
         ed.remove("key_" + keyCode + "_2");
         ed.remove("key_" + keyCode + "_3");
+        ed.remove("key_" + keyCode + "_4");
         ed.apply();
         saveOrder(c, order);
     }
@@ -397,6 +407,11 @@ public final class ButtonMapper {
         } catch (Throwable ignored) { }
         pendingTapRunnables.clear();
         pendingTapCounts.clear();
+        try {
+            for (Runnable r : pendingHoldRunnables.values()) MAIN.removeCallbacks(r);
+        } catch (Throwable ignored) { }
+        pendingHoldRunnables.clear();
+        holdFired.clear();
     }
 
     private static void saveOrder(Context c, List<Integer> order) {
@@ -413,6 +428,7 @@ public final class ButtonMapper {
             case TAP_SINGLE: return I18n.resourceString(c, R.string.text_single_tap_1x);
             case TAP_DOUBLE: return I18n.resourceString(c, R.string.text_double_tap_2x);
             case TAP_TRIPLE: return I18n.resourceString(c, R.string.text_triple_tap_3x);
+            case TAP_HOLD: return I18n.resourceString(c, R.string.text_hold_key);
             default: return tapCount + "x";
         }
     }
@@ -422,12 +438,14 @@ public final class ButtonMapper {
         String t1 = getTarget(c, keyCode, TAP_SINGLE);
         String t2 = getTarget(c, keyCode, TAP_DOUBLE);
         String t3 = getTarget(c, keyCode, TAP_TRIPLE);
+        String th = getTarget(c, keyCode, TAP_HOLD);
         List<String> parts = new ArrayList<>();
         if (!t1.isEmpty()) parts.add("1x: " + targetLabel(c, t1));
         if (!t2.isEmpty()) parts.add("2x: " + targetLabel(c, t2));
         if (!t3.isEmpty()) parts.add("3x: " + targetLabel(c, t3));
+        if (!th.isEmpty()) parts.add(tapTypeLabel(c, TAP_HOLD) + ": " + targetLabel(c, th));
         if (parts.isEmpty()) return I18n.resourceString(c, R.string.text_none);
-        if (parts.size() == 1 && !t1.isEmpty() && t2.isEmpty() && t3.isEmpty()) {
+        if (parts.size() == 1 && !t1.isEmpty() && t2.isEmpty() && t3.isEmpty() && th.isEmpty()) {
             return "1x: " + targetLabel(c, t1);
         }
         return TextUtils.join("  ·  ", parts);
@@ -512,6 +530,9 @@ public final class ButtonMapper {
         }
         if (TARGET_SEARCH_OVERLAY.equals(target)) {
             return I18n.resourceString(c, R.string.bm_search_overlay);
+        }
+        if (TARGET_VOICE_HOLD.equals(target)) {
+            return I18n.resourceString(c, R.string.bm_voice_hold);
         }
         if (TARGET_AMBIENT.equals(target) || TARGET_STANDBY.equals(target)) {
             return I18n.resourceString(c, R.string.text_ambient_mode_standby);
@@ -655,7 +676,8 @@ public final class ButtonMapper {
         String t1 = getTarget(c, activeKeyId, TAP_SINGLE);
         String t2 = getTarget(c, activeKeyId, TAP_DOUBLE);
         String t3 = getTarget(c, activeKeyId, TAP_TRIPLE);
-        if (t1.isEmpty() && t2.isEmpty() && t3.isEmpty()) {
+        final String th = getTarget(c, activeKeyId, TAP_HOLD);
+        if (t1.isEmpty() && t2.isEmpty() && t3.isEmpty() && th.isEmpty()) {
             // Unmapped mic / search keys start voice search. A user's own mapping wins.
             if (VoiceCommands.isVoiceKey(ev) && VoiceCommands.available(c)) {
                 if (action == KeyEvent.ACTION_DOWN && ev.getRepeatCount() == 0) {
@@ -669,7 +691,18 @@ public final class ButtonMapper {
             return false;
         }
 
+        if (!th.isEmpty()) {
+            return handleKeyWithHold(c, ev, activeKeyId, t1, t2, t3, th);
+        }
+
         if (action == KeyEvent.ACTION_DOWN && ev.getRepeatCount() == 0) {
+            dispatchTap(c, activeKeyId, t1, t2, t3);
+        }
+        return true;
+    }
+
+    /** Đếm số lần nhấn (1x/2x/3x) cho một lần nhấn phím và chạy hành động tương ứng. */
+    private static void dispatchTap(Context c, final int activeKeyId, String t1, String t2, String t3) {
             final Context appCtx = c.getApplicationContext();
             int maxTap = !t3.isEmpty() ? TAP_TRIPLE : (!t2.isEmpty() ? TAP_DOUBLE : TAP_SINGLE);
 
@@ -700,6 +733,42 @@ public final class ButtonMapper {
                 };
                 pendingTapRunnables.put(activeKeyId, dispatch);
                 MAIN.postDelayed(dispatch, MULTI_TAP_WINDOW_MS);
+            }
+        
+    }
+
+    /** Thao tác của "Giữ phím": chờ quá ngưỡng thì chạy; thả sớm hơn ngưỡng thì tính là nhấn thường (1x/2x/3x). */
+    private static boolean handleKeyWithHold(Context c, KeyEvent ev, int id,
+                                             String t1, String t2, String t3, String th) {
+        final Context appCtx = c.getApplicationContext();
+        final int action = ev.getAction();
+        if (action == KeyEvent.ACTION_DOWN) {
+            if (ev.getRepeatCount() != 0) return true;           // lặp phím: đã có bộ đếm giữ riêng
+            Runnable old = pendingHoldRunnables.remove(id);
+            if (old != null) MAIN.removeCallbacks(old);
+            holdFired.remove(id);
+            Runnable r = () -> {
+                pendingHoldRunnables.remove(id);
+                holdFired.put(id, Boolean.TRUE);
+                if (TARGET_VOICE_HOLD.equals(th)) {
+                    if (VoiceCommands.available(appCtx)) VoiceCommands.keyDown(appCtx);
+                } else {
+                    executeTarget(appCtx, th);
+                }
+            };
+            pendingHoldRunnables.put(id, r);
+            MAIN.postDelayed(r, HOLD_THRESHOLD_MS);
+            return true;
+        }
+        if (action == KeyEvent.ACTION_UP) {
+            Runnable r = pendingHoldRunnables.remove(id);
+            if (r != null) {                                      // thả trước ngưỡng: nhấn thường
+                MAIN.removeCallbacks(r);
+                if (!t1.isEmpty() || !t2.isEmpty() || !t3.isEmpty()) dispatchTap(c, id, t1, t2, t3);
+                return true;
+            }
+            if (holdFired.remove(id) != null && TARGET_VOICE_HOLD.equals(th)) {
+                MAIN.post(VoiceCommands::keyUp);
             }
         }
         return true;
@@ -739,6 +808,11 @@ public final class ButtonMapper {
         if (TARGET_SEARCH_OVERLAY.equals(target)) {
             AllAppsOverlay.dismiss();
             ControlPanelOverlay.toggleSearchOverlay(c);
+            return;
+        }
+        if (TARGET_VOICE_HOLD.equals(target)) {
+            // Dùng chung với nhấn 2x/3x: không có "thả" để dừng, nên nghe một lượt rồi tự dừng khi im lặng.
+            if (VoiceCommands.available(c)) VoiceCommands.start(c);
             return;
         }
         if (TARGET_AMBIENT.equals(target) || TARGET_STANDBY.equals(target)) {
@@ -876,12 +950,14 @@ public final class ButtonMapper {
         String t1 = getTarget(a, keyCode, TAP_SINGLE);
         String t2 = getTarget(a, keyCode, TAP_DOUBLE);
         String t3 = getTarget(a, keyCode, TAP_TRIPLE);
-        boolean hasAny = !t1.isEmpty() || !t2.isEmpty() || !t3.isEmpty();
+        String th = getTarget(a, keyCode, TAP_HOLD);
+        boolean hasAny = !t1.isEmpty() || !t2.isEmpty() || !t3.isEmpty() || !th.isEmpty();
 
         List<String> items = new ArrayList<>();
         items.add(tapTypeLabel(a, TAP_SINGLE) + ":  " + targetLabel(a, t1));
         items.add(tapTypeLabel(a, TAP_DOUBLE) + ":  " + targetLabel(a, t2));
         items.add(tapTypeLabel(a, TAP_TRIPLE) + ":  " + targetLabel(a, t3));
+        items.add(tapTypeLabel(a, TAP_HOLD) + ":  " + targetLabel(a, th));
         items.add("✓  " + I18n.resourceString(a, R.string.text_done));
         if (hasAny) {
             items.add("🗑  " + I18n.resourceString(a, R.string.text_remove_button_remap));
@@ -896,8 +972,10 @@ public final class ButtonMapper {
                     } else if (which == 2) {
                         showTargetPickerForKeyTap(a, keyCode, TAP_TRIPLE, onChanged);
                     } else if (which == 3) {
-                        if (onChanged != null) onChanged.run();
+                        showTargetPickerForKeyTap(a, keyCode, TAP_HOLD, onChanged);
                     } else if (which == 4) {
+                        if (onChanged != null) onChanged.run();
+                    } else if (which == 5) {
                         removeMapping(a, keyCode);
                         if (onChanged != null) onChanged.run();
                         Toast.makeText(a,
@@ -935,6 +1013,10 @@ public final class ButtonMapper {
         // 2c. Search (Overlay)
         labels.add("🔍  " + I18n.resourceString(a, R.string.bm_search_overlay));
         targets.add(TARGET_SEARCH_OVERLAY);
+
+        // 2c'. Voice search (hold to talk)
+        labels.add("🎤  " + I18n.resourceString(a, R.string.bm_voice_hold));
+        targets.add(TARGET_VOICE_HOLD);
 
         // 2d. Open All Apps
         labels.add("⊞  " + I18n.resourceString(a, R.string.bm_open_all_apps));

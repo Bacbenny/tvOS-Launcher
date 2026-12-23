@@ -3728,7 +3728,7 @@ public class SettingsActivity extends Activity {
         backSubMenuRow();
         section(keyName + " — " + I18n.resourceString(SettingsActivity.this, R.string.text_tap_actions));
 
-        int[] taps = {ButtonMapper.TAP_SINGLE, ButtonMapper.TAP_DOUBLE, ButtonMapper.TAP_TRIPLE};
+        int[] taps = {ButtonMapper.TAP_SINGLE, ButtonMapper.TAP_DOUBLE, ButtonMapper.TAP_TRIPLE, ButtonMapper.TAP_HOLD};
         for (int tap : taps) {
             final int t = tap;
             row(ButtonMapper.tapTypeLabel(this, t),
@@ -3782,6 +3782,20 @@ public class SettingsActivity extends Activity {
                 ButtonMapper.TARGET_INPUTS_OVERLAY.equals(current),
                 () -> {
                     ButtonMapper.setTarget(this, keyCode, tapCount, ButtonMapper.TARGET_INPUTS_OVERLAY);
+                    closeSubMenu();
+                });
+        choiceRow("🔍  " + I18n.resourceString(SettingsActivity.this, R.string.bm_search_overlay),
+                null,
+                ButtonMapper.TARGET_SEARCH_OVERLAY.equals(current),
+                () -> {
+                    ButtonMapper.setTarget(this, keyCode, tapCount, ButtonMapper.TARGET_SEARCH_OVERLAY);
+                    closeSubMenu();
+                });
+        choiceRow("🎤  " + I18n.resourceString(SettingsActivity.this, R.string.bm_voice_hold),
+                null,
+                ButtonMapper.TARGET_VOICE_HOLD.equals(current),
+                () -> {
+                    ButtonMapper.setTarget(this, keyCode, tapCount, ButtonMapper.TARGET_VOICE_HOLD);
                     closeSubMenu();
                 });
         choiceRow("⊞  " + I18n.resourceString(SettingsActivity.this, R.string.bm_open_all_apps),
