@@ -1382,6 +1382,8 @@
     <string name="adb_wifi_toast_paired_keep_on">"Đã ghép nối! Giữ Gỡ lỗi không dây BẬT và nhập Cổng kết nối nếu quyền chưa được cấp."</string>
     <string name="adb_wifi_waiting_mdns">"Đang chờ cổng ghép nối qua mDNS…"</string>
     <string name="bm_search_overlay">"Tìm kiếm (Lớp phủ)"</string>
+    <string name="bm_voice_hold">"Tìm kiếm giọng nói"</string>
+    <string name="text_hold_key">"Giữ phím"</string>
     <string name="bm_vol_fix_mode_3">"Chế độ 3 (Onn TV Box / Không vượt mức)"</string>
     <string name="cal_add_event">"Thêm sự kiện"</string>
     <string name="cal_add_event_dialog_title">"Thêm sự kiện lịch"</string>
