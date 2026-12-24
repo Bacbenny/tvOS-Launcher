@@ -2876,7 +2876,7 @@ public class MainActivity extends Activity {
         heroOverview.setText(it.overview);
         Suggestions.Provider p = it.provider(this);
         heroBtnText.setText(p != null && !Suggestions.installed(this, p.pkg) ? I18n.resourceString(this, R.string.text_get) : "\u25B6  " + I18n.resourceString(this, R.string.text_open_55abf9));
-        int icon = p == null ? 0 : getResources().getIdentifier("provider_" + p.jwShort, "drawable", getPackageName());
+        int icon = p == null ? 0 : getResources().getIdentifier("provider_" + p.jwShort, "drawable", R.class.getPackage().getName());
         heroProvider.setImageResource(icon);
         heroProvider.setVisibility(icon == 0 ? View.GONE : View.VISIBLE);
         heroBtnIcon.setVisibility(View.GONE);

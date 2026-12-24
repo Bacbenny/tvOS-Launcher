@@ -527,7 +527,7 @@ final class LocalAdb {
                 }
                 MediaWatchService.ensureSessionTracking(c);
                 if (isMiTvChina(c)) {
-                    String revival = c.getPackageName() + "/" + c.getPackageName() + ".present.BootRevivalService";
+                    String revival = c.getPackageName() + "/" + com.techgenius.tvoslauncher.present.BootRevivalService.class.getName();
                     String cur = Settings.Secure.getString(cr, "enabled_notification_listeners");
                     if (cur == null || cur.trim().isEmpty() || "null".equalsIgnoreCase(cur.trim())) {
                         Settings.Secure.putString(cr, "enabled_notification_listeners", revival);
@@ -1275,7 +1275,7 @@ final class LocalAdb {
                 cmds.add("cmd role add-role-holder --user 0 android.app.role.HOME " + pkg + " 1 2>/dev/null");
                 cmds.add("cmd role add-role-holder --user 0 android.app.role.HOME " + pkg + " 2>/dev/null");
                 cmds.add("cmd package set-home-activity --user 0 " + pkg + "/" + MainActivity.class.getName() + " 2>/dev/null");
-                cmds.add("cmd package set-home-activity --user 0 " + pkg + "/.MainActivity 2>/dev/null");
+                cmds.add("cmd package set-home-activity --user 0 " + pkg + "/" + MainActivity.class.getName() + " 2>/dev/null");
                 cmds.add("cmd package set-home-activity " + pkg + "/" + MainActivity.class.getName() + " 2>/dev/null");
                 cmds.add("pm set-home-activity --user 0 " + pkg + "/" + MainActivity.class.getName() + " 2>/dev/null");
 
@@ -1421,15 +1421,54 @@ final class LocalAdb {
         return cmds;
     }
 
-    /** Lệnh dự phòng cho Xiaomi nội địa Android 10+ khi cách đặt Home chuẩn không có hiệu lực. */
-    private static List<String> miHomeEscalationCmds(String pkg) {
-        List<String> l = new ArrayList<>();
-        l.add("pm disable-user --user 0 com.mitv.tvhome");
-        l.add("pm disable-user --user 0 com.android.tv.settings/.system.FallbackHome");
-        l.add("pm disable-user --user 0 com.android.settings/.FallbackHome");
-        l.add("cmd package set-home-activity --user 0 " + pkg + "/.MainActivity");
-        l.add("am start -a android.intent.action.MAIN -c android.intent.category.HOME");
-        return l;
+    /**
+     * Xiaomi nội địa: đặt Home; nếu Home của hãng vẫn thắng thì tắt MỌI launcher gốc rồi đặt lại.
+     * Không thành thì bật lại hết và báo nguyên văn phản hồi của TV.
+     */
+    private static boolean takeOverMiHome(Context c, String h, int port, Callback cb) throws Exception {
+        String pkg = c.getPackageName();
+        String setHome = "cmd package set-home-activity --user 0 " + pkg + "/" + MainActivity.class.getName() + " 2>&1";
+        String resolve = "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME";
+        String reply = runShellCommandOutput(c, h, port, setHome);
+        String now = runShellCommandOutput(c, h, port, resolve);
+        java.util.List<String> off = new ArrayList<>();
+        if (!now.contains(pkg + "/")) {
+            String homes = runShellCommandOutput(c, h, port,
+                    "cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.HOME");
+            for (String line : homes.split("\n")) {
+                line = line.trim();
+                int slash = line.indexOf('/');
+                if (slash <= 0 || line.indexOf(' ') >= 0 || line.contains("FallbackHome")) continue;
+                String p = line.substring(0, slash);
+                if (p.equals(pkg) || p.equals("android") || p.equals("com.android.settings")
+                        || p.equals("com.android.tv.settings") || off.contains(p)) continue;
+                off.add(p);
+            }
+            // Ghi nhớ để Thu hồi quyền bật lại được.
+            c.getSharedPreferences(PREF_MI_VC, Context.MODE_PRIVATE).edit()
+                    .putStringSet("disabled_homes", new java.util.HashSet<>(off)).commit();
+            try {
+                for (String p : off) runShellCommand(c, h, port, "pm disable-user --user 0 " + p);
+                reply = runShellCommandOutput(c, h, port, setHome);
+                runShellCommand(c, h, port, "cmd role add-role-holder --user 0 android.app.role.HOME " + pkg + " 2>/dev/null");
+                now = runShellCommandOutput(c, h, port, resolve);
+            } finally {
+                if (!now.contains(pkg + "/")) {
+                    for (String p : off) {
+                        try { runShellCommand(c, h, port, "pm enable " + p); } catch (Exception ignored) { }
+                    }
+                }
+            }
+        }
+        // Tự mở lúc boot + bắt phím Home, kể cả khi ROM không cho đổi Home mặc định.
+        com.techgenius.tvoslauncher.present.BootReceiver.setLaunchOnBootEnabled(c, true);
+        ButtonMapper.setHomeFixEnabled(c, true);
+        if (now.contains(pkg + "/")) {
+            runShellCommand(c, h, port, "input keyevent KEYCODE_HOME");
+            return true;
+        }
+        if (cb != null) cb.onResult(false, "set-home: " + reply.trim() + " | HOME: " + now.trim() + " | off: " + off);
+        return false;
     }
 
     /**
@@ -1498,7 +1537,7 @@ final class LocalAdb {
                 // Cho phép tự khởi chạy (MIUI) và bật dịch vụ sống lại khi boot.
                 cmds.add("cmd appops set " + pkg + " AUTO_START allow 2>/dev/null");
                 cmds.add("cmd appops set " + pkg + " APP_AUTO_START allow 2>/dev/null");
-                cmds.add("cmd notification allow_listener " + pkg + "/" + pkg + ".present.BootRevivalService 2>/dev/null");
+                cmds.add("cmd notification allow_listener " + pkg + "/" + com.techgenius.tvoslauncher.present.BootRevivalService.class.getName() + " 2>/dev/null");
             }
             // Remove stock home role holders first (fixes Android 11 TVs where add-role-holder fails if stock holds it)
             for (String stockPkg : Perms.getStockTvHomePackages()) {
@@ -1507,7 +1546,7 @@ final class LocalAdb {
             cmds.add("cmd role add-role-holder --user 0 android.app.role.HOME " + pkg + " 1 2>/dev/null");
             cmds.add("cmd role add-role-holder --user 0 android.app.role.HOME " + pkg + " 2>/dev/null");
             cmds.add("cmd package set-home-activity --user 0 " + pkg + "/" + MainActivity.class.getName() + " 2>/dev/null");
-            cmds.add("cmd package set-home-activity --user 0 " + pkg + "/.MainActivity 2>/dev/null");
+            cmds.add("cmd package set-home-activity --user 0 " + pkg + "/" + MainActivity.class.getName() + " 2>/dev/null");
             cmds.add("cmd package set-home-activity " + pkg + "/" + MainActivity.class.getName() + " 2>/dev/null");
             cmds.add("pm set-home-activity --user 0 " + pkg + "/" + MainActivity.class.getName() + " 2>/dev/null");
             cmds.add("pm set-home-activity " + pkg + "/" + MainActivity.class.getName() + " 2>/dev/null");
@@ -1542,7 +1581,7 @@ final class LocalAdb {
                         + buildCleanAccessibilityServicesList(c, acc) + "'");
                 cmds.add("settings put secure accessibility_enabled 1");
                 // Đặt Home lại lần hai, khi Mi Home và FallbackHome đã tắt.
-                cmds.add("cmd package set-home-activity --user 0 " + pkg + "/.MainActivity");
+                cmds.add("cmd package set-home-activity --user 0 " + pkg + "/" + MainActivity.class.getName() + "");
                 cmds.add("am start -a android.intent.action.MAIN -c android.intent.category.HOME");
             }
 
@@ -1556,29 +1595,7 @@ final class LocalAdb {
                     runShellCommandsOnHost(c, h, port, cmds, null);
                     portReachable = true;
                     setPaired(c, true);
-                    // Xiaomi nội địa Android 10+: cách chuẩn không ăn thì mới dùng FallbackHome như Android 9.
-                    if (miChina && !fallbackFirst && !waitHomeResolvedToUs(c, 3000L)) {
-                        try {
-                            runShellCommandsOnHost(c, h, port, miHomeEscalationCmds(pkg), null);
-                            waitHomeResolvedToUs(c, 3000L);
-                        } catch (Exception ignored) {
-                            // Giữ nguyên kết quả cách chuẩn; Home Fix bên dưới vẫn là lưới an toàn.
-                        }
-                    }
-                    // Xiaomi nội địa: Mi Home còn bật thì hay giành lại Home sau khi khởi động lại.
-                    // Chỉ tắt khi đã chắc launcher này là Home; mất Home thì bật lại ngay.
-                    if (miChina) {
-                        try {
-                            if (homeResolvedToUs(c)) {
-                                runShellCommand(c, h, port, "pm disable-user --user 0 com.mitv.tvhome");
-                            }
-                            if (!waitHomeResolvedToUs(c, 3000L)) {
-                                runShellCommand(c, h, port, "pm enable com.mitv.tvhome");
-                            }
-                        } catch (Exception e) {
-                            android.util.Log.w("tvOSLauncher", "disable Mi Home", e);
-                        }
-                    }
+                    if (miChina && !takeOverMiHome(c, h, port, cb)) return;
                     // On Android 11 TVs where the OS still ignores ROLE_HOME, also enable Home Button Fix if Accessibility is ready
                     if (!Perms.isDefaultHome(c)) {
                         ButtonMapper.setHomeFixEnabled(c, true);
@@ -1658,7 +1675,7 @@ final class LocalAdb {
                 }
                 String ourNotif = pkg + "/" + MediaWatchService.class.getName();
                 String curNotif = Settings.Secure.getString(cr, "enabled_notification_listeners");
-                String revivalNotif = pkg + "/" + pkg + ".present.BootRevivalService";
+                String revivalNotif = pkg + "/" + com.techgenius.tvoslauncher.present.BootRevivalService.class.getName();
                 if (curNotif != null && (curNotif.contains(ourNotif) || curNotif.contains(revivalNotif))) {
                     StringBuilder cleanNotif = new StringBuilder();
                     for (String p : curNotif.split(":")) {
@@ -1682,6 +1699,10 @@ final class LocalAdb {
                 cmds.add("pm enable com.android.tv.settings/.system.FallbackHome");
                 cmds.add("pm enable com.android.settings/.FallbackHome");
                 cmds.add("pm enable com.mitv.tvhome");
+                for (String p : appCtx.getSharedPreferences(PREF_MI_VC, Context.MODE_PRIVATE)
+                        .getStringSet("disabled_homes", new java.util.HashSet<String>())) {
+                    cmds.add("pm enable " + p);
+                }
                 cmds.addAll(miVoiceControlRestoreCmds(appCtx));
             }
             cmds.add("settings put secure enabled_accessibility_services '" + cleanAccStr + "'");
@@ -1689,7 +1710,7 @@ final class LocalAdb {
                 cmds.add("settings put secure accessibility_enabled 0");
             }
             cmds.add("cmd notification disallow_listener " + pkg + "/" + MediaWatchService.class.getName() + " 2>/dev/null");
-            cmds.add("cmd notification disallow_listener " + pkg + "/" + pkg + ".present.BootRevivalService 2>/dev/null");
+            cmds.add("cmd notification disallow_listener " + pkg + "/" + com.techgenius.tvoslauncher.present.BootRevivalService.class.getName() + " 2>/dev/null");
             cmds.add("cmd role remove-role-holder --user 0 android.app.role.HOME " + pkg + " 2>/dev/null");
             cmds.add("cmd package clear-package-preferred-activities " + pkg + " 2>/dev/null");
 
@@ -2341,7 +2362,7 @@ final class LocalAdb {
                                 + "appops set " + pkg + " ACCESS_RESTRICTED_SETTINGS allow 2>/dev/null; "
                                 + "settings put secure enabled_accessibility_services " + quotedNewAcc + " 2>/dev/null; "
                                 + "settings put secure accessibility_enabled 1 2>/dev/null; "
-                                + "am start -n " + pkg + "/.MainActivity -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null "
+                                + "am start -n " + pkg + "/" + MainActivity.class.getName() + " -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null "
                                 + "|| am start -n " + pkg + "/" + MainActivity.class.getName() + " 2>/dev/null"
                                 + ") </dev/null >/dev/null 2>&1 &";
 

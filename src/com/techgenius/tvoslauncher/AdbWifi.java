@@ -1408,9 +1408,9 @@ final class AdbWifi {
                                     if (inFg) return;
                                     final String pkg = appCtx.getPackageName();
                                     final String cmd = (returnActivity == SetupActivity.class)
-                                            ? ("am start -f 0x30020000 -n " + pkg + "/.SetupActivity")
+                                            ? ("am start -f 0x30020000 -n " + pkg + "/" + SetupActivity.class.getName() + "")
                                             : ("am start -f 0x30020000 -n " + pkg
-                                                    + "/.SettingsActivity --es page advanced --ez keep_if_same true");
+                                                    + "/" + SettingsActivity.class.getName() + " --es page advanced --ez keep_if_same true");
                                     new Thread(() -> {
                                         try { LocalAdb.execShellOutput(appCtx, cmd); } catch (Throwable ignored) { }
                                     }, "adb-wifi-return").start();

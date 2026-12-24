@@ -86,6 +86,7 @@ public final class CleanYourTv {
     private static final Set<String> NEVER_DISABLE_EXACT = new HashSet<>();
     static {
         NEVER_DISABLE_EXACT.add("com.techgenius.tvoslauncher");
+        NEVER_DISABLE_EXACT.add("com.ts.launcher");
         NEVER_DISABLE_EXACT.add("com.cltv.mal");
         NEVER_DISABLE_EXACT.add("com.mediatek.tis");
         NEVER_DISABLE_EXACT.add("com.mediatek.tv.service");
@@ -828,8 +829,8 @@ public final class CleanYourTv {
     /** Đặt app làm Home rồi kiểm tra lại. Gọi trên luồng nền. */
     private static boolean ensureWeAreHome(Context c) {
         List<String> cmds = new ArrayList<>();
-        cmds.add("cmd role add-role-holder --user 0 android.app.role.HOME com.techgenius.tvoslauncher");
-        cmds.add("cmd package set-home-activity --user 0 com.techgenius.tvoslauncher/.MainActivity");
+        cmds.add("cmd role add-role-holder --user 0 android.app.role.HOME " + c.getPackageName());
+        cmds.add("cmd package set-home-activity --user 0 " + c.getPackageName() + "/" + MainActivity.class.getName());
         if (!LocalAdb.execShellSequential(c, cmds, null)) return false;
         if (Perms.isDefaultHome(c)) return true;
         // TCL/Philips Android 11+: isDefaultHome trả false khi launcher gốc còn bật,
@@ -2343,8 +2344,8 @@ public final class CleanYourTv {
         new Thread(() -> {
             List<String> cmds = new ArrayList<>();
             if (disable) {
-                cmds.add("cmd role add-role-holder --user 0 android.app.role.HOME com.techgenius.tvoslauncher");
-                cmds.add("cmd package set-home-activity --user 0 com.techgenius.tvoslauncher/.MainActivity");
+                cmds.add("cmd role add-role-holder --user 0 android.app.role.HOME " + activity.getPackageName());
+                cmds.add("cmd package set-home-activity --user 0 " + activity.getPackageName() + "/" + MainActivity.class.getName());
                 cmds.add("pm disable-user --user 0 " + pkg);
             } else {
                 cmds.add("pm enable --user 0 " + pkg);
@@ -2812,7 +2813,7 @@ public final class CleanYourTv {
             }
 
             List<String> commands = new ArrayList<>(targets.size() + 2);
-            commands.add("cmd role add-role-holder --user 0 android.app.role.HOME com.techgenius.tvoslauncher");
+            commands.add("cmd role add-role-holder --user 0 android.app.role.HOME " + activity.getPackageName());
             for (String pkg : targets) {
                 commands.add("pm disable-user --user 0 " + pkg);
             }
