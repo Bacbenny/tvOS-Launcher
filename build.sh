@@ -25,7 +25,7 @@ rm -rf build && mkdir -p build/gen build/classes build/dex
 APP_ID="${APP_ID-com.ts.launcher}"
 "$BT/aapt2" link ${APP_ID:+--rename-manifest-package "$APP_ID"} -o build/linked.apk -I "$JAR" --manifest AndroidManifest.xml \
     -A assets --java build/gen --min-sdk-version 23 --target-sdk-version 34 \
-    --version-code "${VERSION_CODE:-18}" --version-name "${VERSION_NAME:-2.3.0}" build/res.zip
+    --version-code "${VERSION_CODE:-19}" --version-name "${VERSION_NAME:-2.6.0}" build/res.zip
 
 find res -type f -name 'provider_*' | while read -r f; do
     base="$(basename "$f")"

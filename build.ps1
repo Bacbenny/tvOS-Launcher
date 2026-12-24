@@ -34,7 +34,7 @@ if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed" }
 $APP_ID = if (Test-Path env:APP_ID) { $env:APP_ID } else { "com.ts.launcher" }
 & "$BT\aapt2.exe" link --rename-manifest-package $APP_ID -o build\linked.apk -I "$JAR" --manifest AndroidManifest.xml `
     --java build\gen --min-sdk-version 23 --target-sdk-version 34 `
-    --version-code 18 --version-name "2.3.0" build\res.zip
+    --version-code 19 --version-name "2.6.0" build\res.zip
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
 
 # Preserve dynamic getIdentifier() drawable names (provider_*) while collapsing long string key names
@@ -89,14 +89,20 @@ try {
 & "$BT\zipalign.exe" -f 4 build\unsigned.apk build\aligned.apk
 if ($LASTEXITCODE -ne 0) { throw "zipalign failed" }
 
-$KS = "debug.keystore"
-if (-not (Test-Path $KS)) {
-    & keytool -genkeypair -keystore $KS -storepass android -keypass android -alias debug `
-        -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=tvOS Launcher debug" | Out-Null
+if ($env:RELEASE_KEYSTORE) {
+    if (-not $env:RELEASE_KEYSTORE_PASS) { throw "Set RELEASE_KEYSTORE_PASS" }
+    $ALIAS = if ($env:RELEASE_KEY_ALIAS) { $env:RELEASE_KEY_ALIAS } else { "tvos-release" }
+    & "$BT\apksigner.bat" sign --ks $env:RELEASE_KEYSTORE --ks-pass env:RELEASE_KEYSTORE_PASS `
+        --ks-key-alias $ALIAS --out build\tvos-home.apk build\aligned.apk
+} else {
+    $KS = "debug.keystore"
+    if (-not (Test-Path $KS)) {
+        & keytool -genkeypair -keystore $KS -storepass android -keypass android -alias debug `
+            -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=tvOS Launcher debug" | Out-Null
+    }
+    & "$BT\apksigner.bat" sign --ks $KS --ks-pass pass:android --key-pass pass:android `
+        --out build\tvos-home.apk build\aligned.apk
 }
-
-& "$BT\apksigner.bat" sign --ks $KS --ks-pass pass:android --key-pass pass:android `
-    --out build\tvos-home.apk build\aligned.apk
 if ($LASTEXITCODE -ne 0) { throw "apksigner failed" }
 
 Write-Host "Built build\tvos-home.apk"
