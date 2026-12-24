@@ -1534,6 +1534,9 @@ final class LocalAdb {
                 cmds.add("pm grant " + c.getPackageName() + " android.permission.CHANGE_CONFIGURATION");
                 // Cùng bước đặt Home: tắt voicecontrol của Xiaomi để nút mic trên remote do launcher xử lý.
                 cmds.addAll(miVoiceControlDisableCmds(c));
+                // Quyền để tự bật lại Trợ năng sau khi tắt nguồn.
+                setIntentionalRevokeActive(c, false);
+                cmds.add("pm grant " + pkg + " android.permission.WRITE_SECURE_SETTINGS 2>/dev/null");
                 // Cho phép tự khởi chạy (MIUI) và bật dịch vụ sống lại khi boot.
                 cmds.add("cmd appops set " + pkg + " AUTO_START allow 2>/dev/null");
                 cmds.add("cmd appops set " + pkg + " APP_AUTO_START allow 2>/dev/null");
