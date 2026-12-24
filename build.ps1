@@ -31,7 +31,8 @@ New-Item -ItemType Directory -Force -Path "build\gen", "build\classes", "build\d
 & "$BT\aapt2.exe" compile --dir res -o build\res.zip
 if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed" }
 
-& "$BT\aapt2.exe" link -o build\linked.apk -I "$JAR" --manifest AndroidManifest.xml `
+$APP_ID = if (Test-Path env:APP_ID) { $env:APP_ID } else { "com.ts.launcher" }
+& "$BT\aapt2.exe" link --rename-manifest-package $APP_ID -o build\linked.apk -I "$JAR" --manifest AndroidManifest.xml `
     --java build\gen --min-sdk-version 23 --target-sdk-version 34 `
     --version-code 18 --version-name "2.3.0" build\res.zip
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
