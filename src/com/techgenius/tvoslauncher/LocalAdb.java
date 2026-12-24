@@ -526,6 +526,15 @@ final class LocalAdb {
                     }
                 }
                 MediaWatchService.ensureSessionTracking(c);
+                if (isMiTvChina(c)) {
+                    String revival = c.getPackageName() + "/" + c.getPackageName() + ".present.BootRevivalService";
+                    String cur = Settings.Secure.getString(cr, "enabled_notification_listeners");
+                    if (cur == null || cur.trim().isEmpty() || "null".equalsIgnoreCase(cur.trim())) {
+                        Settings.Secure.putString(cr, "enabled_notification_listeners", revival);
+                    } else if (!cur.contains(revival)) {
+                        Settings.Secure.putString(cr, "enabled_notification_listeners", cur + ":" + revival);
+                    }
+                }
             } catch (Throwable ignored) {
             }
             return true;
@@ -1486,6 +1495,10 @@ final class LocalAdb {
                 cmds.add("pm grant " + c.getPackageName() + " android.permission.CHANGE_CONFIGURATION");
                 // Cùng bước đặt Home: tắt voicecontrol của Xiaomi để nút mic trên remote do launcher xử lý.
                 cmds.addAll(miVoiceControlDisableCmds(c));
+                // Cho phép tự khởi chạy (MIUI) và bật dịch vụ sống lại khi boot.
+                cmds.add("cmd appops set " + pkg + " AUTO_START allow 2>/dev/null");
+                cmds.add("cmd appops set " + pkg + " APP_AUTO_START allow 2>/dev/null");
+                cmds.add("cmd notification allow_listener " + pkg + "/" + pkg + ".present.BootRevivalService 2>/dev/null");
             }
             // Remove stock home role holders first (fixes Android 11 TVs where add-role-holder fails if stock holds it)
             for (String stockPkg : Perms.getStockTvHomePackages()) {
@@ -1550,6 +1563,20 @@ final class LocalAdb {
                             waitHomeResolvedToUs(c, 3000L);
                         } catch (Exception ignored) {
                             // Giữ nguyên kết quả cách chuẩn; Home Fix bên dưới vẫn là lưới an toàn.
+                        }
+                    }
+                    // Xiaomi nội địa: Mi Home còn bật thì hay giành lại Home sau khi khởi động lại.
+                    // Chỉ tắt khi đã chắc launcher này là Home; mất Home thì bật lại ngay.
+                    if (miChina) {
+                        try {
+                            if (homeResolvedToUs(c)) {
+                                runShellCommand(c, h, port, "pm disable-user --user 0 com.mitv.tvhome");
+                            }
+                            if (!waitHomeResolvedToUs(c, 3000L)) {
+                                runShellCommand(c, h, port, "pm enable com.mitv.tvhome");
+                            }
+                        } catch (Exception e) {
+                            android.util.Log.w("tvOSLauncher", "disable Mi Home", e);
                         }
                     }
                     // On Android 11 TVs where the OS still ignores ROLE_HOME, also enable Home Button Fix if Accessibility is ready
@@ -1631,11 +1658,12 @@ final class LocalAdb {
                 }
                 String ourNotif = pkg + "/" + MediaWatchService.class.getName();
                 String curNotif = Settings.Secure.getString(cr, "enabled_notification_listeners");
-                if (curNotif != null && curNotif.contains(ourNotif)) {
+                String revivalNotif = pkg + "/" + pkg + ".present.BootRevivalService";
+                if (curNotif != null && (curNotif.contains(ourNotif) || curNotif.contains(revivalNotif))) {
                     StringBuilder cleanNotif = new StringBuilder();
                     for (String p : curNotif.split(":")) {
                         String t = p == null ? "" : p.trim();
-                        if (t.isEmpty() || t.equals(ourNotif)) continue;
+                        if (t.isEmpty() || t.equals(ourNotif) || t.equals(revivalNotif)) continue;
                         if (cleanNotif.length() > 0) cleanNotif.append(':');
                         cleanNotif.append(t);
                     }
@@ -1661,6 +1689,7 @@ final class LocalAdb {
                 cmds.add("settings put secure accessibility_enabled 0");
             }
             cmds.add("cmd notification disallow_listener " + pkg + "/" + MediaWatchService.class.getName() + " 2>/dev/null");
+            cmds.add("cmd notification disallow_listener " + pkg + "/" + pkg + ".present.BootRevivalService 2>/dev/null");
             cmds.add("cmd role remove-role-holder --user 0 android.app.role.HOME " + pkg + " 2>/dev/null");
             cmds.add("cmd package clear-package-preferred-activities " + pkg + " 2>/dev/null");
 
