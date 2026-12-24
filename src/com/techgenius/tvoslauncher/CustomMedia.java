@@ -2172,7 +2172,7 @@ public final class CustomMedia {
                     conn.setConnectTimeout(8000);
                     conn.setReadTimeout(8000);
                     conn.setRequestProperty("User-Agent",
-                            "android:com.techgenius.tvoslauncher:v2.3.0 (by /u/tvoslauncher)");
+                            "android:com.techgenius.tvoslauncher:v2.6.0 (by /u/tvoslauncher)");
                     conn.setRequestProperty("Accept", "application/json,text/plain,*/*");
                     if (conn.getResponseCode() != 200) continue;
                     byte[] bytes;

@@ -594,6 +594,8 @@ final class Search {
         {"vn.vtv.vtvgo", "VTVgo", ""},
         {"com.viettel.tv360.tv", "TV360", ""},
         {"com.viettel.tv360", "TV360", ""},
+        {"com.lagradost.cloudstream3", "CloudStream", "cloudstreamsearch://"},
+        {"com.lagradost.cloudstream3.prerelease", "CloudStream", "cloudstreamsearch://"},
         {"com.android.vending", "Google Play", "market://search?q="}
     };
 

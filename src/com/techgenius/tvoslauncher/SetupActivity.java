@@ -611,7 +611,7 @@ public class SetupActivity extends Activity {
     /** Step 1: Choose Appearance (Night scenes vs Classic). Step 2: Choose Scenes or Classic Background. */
     void look() {
         boolean scenesMode = Scenes.isScenesLook(this);
-        String curWall = Profiles.homePrefs(this).getString("wallpaper", "photo:tessellated-pavement.jpg");
+        String curWall = Profiles.homePrefs(this).getString("wallpaper", "photo:grose-valley.jpg");
         if (lookSubStep == 0) {
             title(I18n.resourceString(SetupActivity.this, R.string.text_appearance));
             TextView s = subtitle(I18n.resourceString(SetupActivity.this, R.string.text_choose_how_you_want_your_home_screen_to));

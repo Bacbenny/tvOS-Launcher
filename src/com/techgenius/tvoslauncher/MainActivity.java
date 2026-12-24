@@ -352,7 +352,7 @@ public class MainActivity extends Activity {
         // prepared in the background while the window's views are built (~250 ms saved on 1 GHz TVs).
         java.util.concurrent.Future<LoadedApps> appsTask = io.submit(this::resolveApps);
         if (!Scenes.isScenesLook(this)) {
-            String wall = prefs.getString("wallpaper", "photo:tessellated-pavement.jpg");
+            String wall = prefs.getString("wallpaper", "photo:grose-valley.jpg");
             wallPrefetch = new java.util.concurrent.FutureTask<>(() -> makeWallpaper(wall));
             wallPrefetchStyle = wall;
             new Thread((Runnable) wallPrefetch, "tvos-wallpaper").start();
@@ -551,7 +551,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (!Scenes.isScenesLook(this)) {
-            String ws = Profiles.homePrefs(this).getString("wallpaper", "photo:tessellated-pavement.jpg");
+            String ws = Profiles.homePrefs(this).getString("wallpaper", "photo:grose-valley.jpg");
             if (!ws.equals(wallStyle) || wallView.getDrawable() == null || wasReturningFromSettings) {
                 wallStyle = ws;
                 setWallpaper(ws);
@@ -796,7 +796,7 @@ public class MainActivity extends Activity {
         // soft; a slow drift keeps it alive without a per-frame blur on this weak GPU.
         wallView = new ImageView(this);
         wallView.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        wallStyle = Profiles.homePrefs(this).getString("wallpaper", "photo:tessellated-pavement.jpg");
+        wallStyle = Profiles.homePrefs(this).getString("wallpaper", "photo:grose-valley.jpg");
         if (!Scenes.isScenesLook(this)) {
             setWallpaper(wallStyle);
         }
@@ -6662,7 +6662,7 @@ public class MainActivity extends Activity {
         Profiles.setCurrent(this, id);
         prefs = Profiles.homePrefs(this);
         refreshAvatar();
-        wallStyle = prefs.getString("wallpaper", "aurora");
+        wallStyle = prefs.getString("wallpaper", "photo:grose-valley.jpg");
         setWallpaper(wallStyle);
         folderMode = false;
         moveIndex = -1;

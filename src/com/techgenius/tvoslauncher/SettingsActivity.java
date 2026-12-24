@@ -1199,7 +1199,7 @@ public class SettingsActivity extends Activity {
             wallpaperQualityRow();
             if (!customClassicOn) {
                 section(I18n.resourceString(SettingsActivity.this, R.string.text_classic_background));
-                String curWall = Profiles.homePrefs(this).getString("wallpaper", "photo:tessellated-pavement.jpg");
+                String curWall = Profiles.homePrefs(this).getString("wallpaper", "photo:grose-valley.jpg");
                 for (int i = 0; i < Scenes.CLASSIC_PHOTOS.length; i++) {
                     final String photoFile = Scenes.CLASSIC_PHOTOS[i].id;
                     final String wallKey = "photo:" + photoFile;
@@ -1210,7 +1210,7 @@ public class SettingsActivity extends Activity {
                     });
                 }
                 row(I18n.resourceString(SettingsActivity.this, R.string.text_ambient_colour_themes_028289), () -> {
-                    String k = Profiles.homePrefs(this).getString("wallpaper", "photo:tessellated-pavement.jpg");
+                    String k = Profiles.homePrefs(this).getString("wallpaper", "photo:grose-valley.jpg");
                     int idx = Arrays.asList(MainActivity.WALL_KEYS).indexOf(k);
                     return MainActivity.wallName(this, Math.max(0, idx));
                 }, () -> openSubMenu("ambient_themes"));
@@ -1291,12 +1291,6 @@ public class SettingsActivity extends Activity {
                 () -> {
                     boolean next = !SceneHome.isSearchShortcutEnabled(this);
                     SceneHome.setSearchShortcutEnabled(this, next);
-                    refreshAll();
-                });
-        row(I18n.resourceString(SettingsActivity.this, R.string.voice_youtube_app_title),
-                () -> VoiceCommands.youtubeChoiceLabel(this),
-                () -> {
-                    VoiceCommands.cycleYoutubeChoice(this);
                     refreshAll();
                 });
         twoLineRow(I18n.resourceString(SettingsActivity.this, R.string.settings_searchable_apps_title),
@@ -3391,7 +3385,7 @@ public class SettingsActivity extends Activity {
         mainHeadView.setText(I18n.resourceString(SettingsActivity.this, R.string.text_ambient_colour_themes_930057));
         backSubMenuRow();
         section(I18n.resourceString(SettingsActivity.this, R.string.text_ambient_themes));
-        String cur = Profiles.homePrefs(this).getString("wallpaper", "photo:tessellated-pavement.jpg");
+        String cur = Profiles.homePrefs(this).getString("wallpaper", "photo:grose-valley.jpg");
         for (int i = 0; i < MainActivity.WALL_KEYS.length; i++) {
             final String key = MainActivity.WALL_KEYS[i];
             final String name = MainActivity.wallName(this, i);
@@ -6434,7 +6428,7 @@ public class SettingsActivity extends Activity {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception e) {
-            return "2.3.0";
+            return "2.6.0";
         }
     }
 
