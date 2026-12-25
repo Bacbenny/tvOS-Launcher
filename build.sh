@@ -21,8 +21,8 @@ command -v javac >/dev/null || { echo "javac not found — install JDK 17+ or se
 rm -rf build && mkdir -p build/gen build/classes build/dex
 
 "$BT/aapt2" compile --dir res -o build/res.zip
-# TV Xiaomi nội địa: build với tên gói mà ROM chấp nhận làm Home. APP_ID= (rỗng) để giữ tên gốc.
-APP_ID="${APP_ID-com.ts.launcher}"
+# Google TV: giữ tên gói gốc.
+APP_ID="${APP_ID-com.techgenius.tvoslauncher}"
 "$BT/aapt2" link ${APP_ID:+--rename-manifest-package "$APP_ID"} -o build/linked.apk -I "$JAR" --manifest AndroidManifest.xml \
     -A assets --java build/gen --min-sdk-version 23 --target-sdk-version 34 \
     --version-code "${VERSION_CODE:-19}" --version-name "${VERSION_NAME:-2.6.0}" build/res.zip

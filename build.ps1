@@ -31,7 +31,7 @@ New-Item -ItemType Directory -Force -Path "build\gen", "build\classes", "build\d
 & "$BT\aapt2.exe" compile --dir res -o build\res.zip
 if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed" }
 
-$APP_ID = if (Test-Path env:APP_ID) { $env:APP_ID } else { "com.ts.launcher" }
+$APP_ID = if (Test-Path env:APP_ID) { $env:APP_ID } else { "com.techgenius.tvoslauncher" }
 & "$BT\aapt2.exe" link --rename-manifest-package $APP_ID -o build\linked.apk -I "$JAR" --manifest AndroidManifest.xml `
     --java build\gen --min-sdk-version 23 --target-sdk-version 34 `
     --version-code 19 --version-name "2.6.0" build\res.zip
