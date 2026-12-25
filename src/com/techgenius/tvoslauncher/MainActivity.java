@@ -402,6 +402,19 @@ public class MainActivity extends Activity {
             }
         };
         registerReceiver(wakeReceiver, new IntentFilter(Intent.ACTION_SCREEN_ON));
+        // TV chỉnh lại giờ sau khi boot (NTP) thì nạp lại widget; thử thêm sau 20s và 60s.
+        timeReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent i) {
+                refreshHomeWidgets();
+            }
+        };
+        IntentFilter timeFilter = new IntentFilter(Intent.ACTION_TIME_CHANGED);
+        timeFilter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+        timeFilter.addAction(Intent.ACTION_DATE_CHANGED);
+        registerReceiver(timeReceiver, timeFilter);
+        handler.postDelayed(this::refreshHomeWidgets, 20_000L);
+        handler.postDelayed(this::refreshHomeWidgets, 60_000L);
         LocalAdb.ensureKeepAliveWatchdog(this);
         AppUpdater.cleanupUpdatesFolderOnStartup(this);
     }
@@ -765,6 +778,8 @@ public class MainActivity extends Activity {
         }
         try { if (wakeReceiver != null) unregisterReceiver(wakeReceiver); } catch (IllegalArgumentException ignored) { }
         wakeReceiver = null;
+        try { if (timeReceiver != null) unregisterReceiver(timeReceiver); } catch (IllegalArgumentException ignored) { }
+        timeReceiver = null;
         handler.removeCallbacksAndMessages(null);
         // Tránh giữ Activity cũ qua static View khi recreate() lúc overlay đang mở.
         try { RecentAppsOverlay.dismissIfHostedInActivity(); } catch (Throwable ignored) { }
@@ -3234,6 +3249,12 @@ public class MainActivity extends Activity {
     int avatarSize;
     FrameLayout pickerLayer;
     BroadcastReceiver wakeReceiver;
+    BroadcastReceiver timeReceiver;
+
+    private void refreshHomeWidgets() {
+        if (sceneHome != null) sceneHome.refreshDashboardInPlace();
+        if (!classicDashboardCards.isEmpty()) HomeDashboard.refreshCardsInPlace(classicDashboardCards);
+    }
 
     /** Top shelf content: "suggest" (carousel) or "continue" (Continue Watching). */
     String shelfMode;

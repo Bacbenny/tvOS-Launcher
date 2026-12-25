@@ -1057,6 +1057,10 @@ public final class HomeDashboard {
             };
     private static final java.util.WeakHashMap<View, Runnable> sCardRefreshers = new java.util.WeakHashMap<View, Runnable>();
 
+    static void registerCardRefresher(View card, Runnable refresher) {
+        sCardRefreshers.put(card, refresher);
+    }
+
     public static void refreshCardsInPlace(List<View> cards) {
         if (cards == null) return;
         for (int i = 0; i < cards.size(); i++) {
@@ -1516,7 +1520,7 @@ public final class HomeDashboard {
             }
         }
         long ttlMs = hasLive ? 120_000L : (10 * 60_000L);
-        if (!force && !sMemMatches.isEmpty() && (now - sMemTs < ttlMs)) {
+        if (!force && !sMemMatches.isEmpty() && now >= sMemTs && (now - sMemTs < ttlMs)) {
             if (cb != null) cb.onResult(new ArrayList<MatchItem>(sMemMatches));
             return;
         }

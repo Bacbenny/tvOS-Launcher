@@ -161,13 +161,18 @@ final class VietnameseHolidayCalendar {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         bindCard(host, nextTitle, countdown, compactList, Collections.<Event>emptyList());
-        IO.execute(() -> {
+        // Tính lại theo giờ hiện tại: lúc TV mới bật, đồng hồ có thể còn sai.
+        final Runnable reload = () -> IO.execute(() -> {
             final List<Event> events = loadUpcoming(host.getApplicationContext());
             MAIN.post(() -> {
                 if (host.isFinishing()) return;
+                LunarCalendar.LunarDate now = LunarCalendar.today();
+                lunarBadge.setText("ÂL " + now.day + "/" + now.month);
                 bindCard(host, nextTitle, countdown, compactList, events);
             });
         });
+        reload.run();
+        HomeDashboard.registerCardRefresher(card, reload);
 
         card.setOnClickListener(v -> showModal(host));
         return card;
