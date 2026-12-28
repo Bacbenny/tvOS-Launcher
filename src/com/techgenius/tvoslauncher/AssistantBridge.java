@@ -38,6 +38,9 @@ final class AssistantBridge {
 
     private static final Handler HANDLER = new Handler(Looper.getMainLooper());
     private static Runnable poll;
+    private static int nodes;
+    private static int hidden;
+    private static String lastStats = "";
 
     private AssistantBridge() {
     }
@@ -61,10 +64,21 @@ final class AssistantBridge {
             String query;
             String lastSeen = "";
             long since;
+            String first = "";
             long lastWindow = start;
 
             @Override
             public void run() {
+                try {
+                    step();
+                } catch (Throwable t) {
+                    // Không để một lỗi làm "kẹt" poll khiến các lần bấm mic sau bị bỏ qua.
+                    Log.w(TAG, "poll", t);
+                    poll = null;
+                }
+            }
+
+            private void step() {
                 long now = SystemClock.elapsedRealtime();
                 List<String> texts = new ArrayList<>();
                 if (readTexts(service, texts)) lastWindow = now;
@@ -74,11 +88,23 @@ final class AssistantBridge {
                     lastSeen = seen;
                 }
                 String found = queryFrom(texts);
+                // Có thêm chữ gợi ý trên màn hình: vẫn nhận dòng đầu nếu nó đang dài dần ra theo lời nói.
+                if (found == null && texts.size() > 1) {
+                    String head = texts.get(0).trim();
+                    String low = head.toLowerCase(java.util.Locale.ROOT);
+                    if (!first.isEmpty() && low.startsWith(first) && low.length() > first.length()) {
+                        found = queryFrom(java.util.Collections.singletonList(head));
+                    } else if (query != null && head.equalsIgnoreCase(query)) {
+                        found = query;
+                    }
+                }
+                if (!texts.isEmpty() && first.isEmpty()) first = texts.get(0).trim().toLowerCase(java.util.Locale.ROOT);
                 if (found != null && !found.equals(query)) {
                     query = found;
                     since = now;
                 }
-                boolean done = query != null && (now - since >= STABLE_MS || found == null);
+                // Chữ biến mất trong chốc lát chưa phải là nói xong.
+                boolean done = query != null && (now - since >= STABLE_MS || (found == null && now - since >= 500L));
                 if (done) {
                     poll = null;
                     closeThenSearch(service, query, 0);
@@ -107,25 +133,45 @@ final class AssistantBridge {
     /** Trả về true nếu còn cửa sổ của Assistant. */
     private static boolean readTexts(AccessibilityService service, List<String> out) {
         boolean present = false;
+        int windows = 0;
+        nodes = 0;
+        hidden = 0;
         try {
+            // Không nghe sự kiện đổi nội dung nên bộ đệm Trợ năng có thể cũ: xóa trước khi đọc.
+            if (android.os.Build.VERSION.SDK_INT >= 33) service.clearCache();
             for (AccessibilityWindowInfo w : service.getWindows()) {
                 AccessibilityNodeInfo root = w.getRoot();
                 if (root == null || root.getPackageName() == null
                         || !KATNISS.contentEquals(root.getPackageName())) continue;
                 present = true;
+                windows++;
+                root.refresh();
                 collect(root, out, 0);
             }
         } catch (RuntimeException e) {
             Log.w(TAG, "read windows", e);
+        }
+        String stats = "windows=" + windows + " nodes=" + nodes + " hidden=" + hidden;
+        if (!stats.equals(lastStats)) {
+            Log.i(TAG, stats);
+            lastStats = stats;
         }
         return present;
     }
 
     private static void collect(AccessibilityNodeInfo node, List<String> out, int depth) {
         if (node == null || depth > 25 || out.size() >= 40) return;
+        nodes++;
         CharSequence text = node.getText();
-        if (node.isVisibleToUser() && text != null && text.length() > 0) out.add(text.toString());
-        for (int i = 0; i < node.getChildCount(); i++) collect(node.getChild(i), out, depth + 1);
+        if (text != null && text.length() > 0) {
+            if (node.isVisibleToUser()) out.add(text.toString());
+            else hidden++;
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) child.refresh();
+            collect(child, out, depth + 1);
+        }
     }
 
     private static void closeThenSearch(final AccessibilityService service, final String query, final int tries) {
@@ -135,6 +181,12 @@ final class AssistantBridge {
             return;
         }
         Log.i(TAG, "search=" + query);
+        android.widget.Toast.makeText(service, "Tìm: " + query, android.widget.Toast.LENGTH_SHORT).show();
+        openSearch(service, query);
+        guard(service, query, SystemClock.elapsedRealtime() + 3000L, 2);
+    }
+
+    private static void openSearch(AccessibilityService service, String query) {
         try {
             service.startActivity(new Intent(service, SearchOverlayActivity.class)
                     .putExtra("q", query)
@@ -142,5 +194,23 @@ final class AssistantBridge {
         } catch (RuntimeException e) {
             Log.w(TAG, "open search", e);
         }
+    }
+
+    /** Google có thể mở kết quả của nó muộn, đè lên launcher: đóng rồi mở lại (tối đa vài lần). */
+    private static void guard(final AccessibilityService service, final String query,
+                              final long until, final int left) {
+        HANDLER.postDelayed(() -> {
+            if (left <= 0 || SystemClock.elapsedRealtime() > until) return;
+            if (!readTexts(service, new ArrayList<String>())) {
+                guard(service, query, until, left);
+                return;
+            }
+            Log.i(TAG, "assistant came back");
+            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
+            HANDLER.postDelayed(() -> {
+                openSearch(service, query);
+                guard(service, query, until, left - 1);
+            }, 350L);
+        }, 400L);
     }
 }
