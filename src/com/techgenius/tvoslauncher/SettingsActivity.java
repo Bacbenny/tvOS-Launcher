@@ -1293,6 +1293,12 @@ public class SettingsActivity extends Activity {
                     SceneHome.setSearchShortcutEnabled(this, next);
                     refreshAll();
                 });
+        row("Mic Google: tìm bằng launcher",
+                () -> AssistantBridge.isEnabled(this) ? I18n.resourceString(SettingsActivity.this, R.string.status_on) : I18n.resourceString(SettingsActivity.this, R.string.status_off),
+                () -> {
+                    AssistantBridge.setEnabled(this, !AssistantBridge.isEnabled(this));
+                    refreshAll();
+                });
         twoLineRow(I18n.resourceString(SettingsActivity.this, R.string.settings_searchable_apps_title),
                 () -> I18n.resourceString(SettingsActivity.this, R.string.settings_searchable_apps_sub),
                 () -> openSubMenu("search_apps"));

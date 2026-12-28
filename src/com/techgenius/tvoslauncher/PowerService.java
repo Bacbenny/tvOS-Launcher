@@ -511,7 +511,9 @@ public class PowerService extends AccessibilityService {
                         | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
                         | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
                         | AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
+                info.eventTypes |= AccessibilityEvent.TYPE_WINDOWS_CHANGED;
                 setServiceInfo(info);
+                android.util.Log.i("TvosAsst", "service ready");
             }
         } catch (Throwable ignored) {
         }
@@ -1488,6 +1490,10 @@ public class PowerService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent e) {
+        if (e != null && (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                || e.getEventType() == AccessibilityEvent.TYPE_WINDOWS_CHANGED)) {
+            AssistantBridge.onWindowChanged(this, e.getPackageName());
+        }
         if (e != null && e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && e.getPackageName() != null) {
             try {
                 String fgPkg = e.getPackageName().toString();
