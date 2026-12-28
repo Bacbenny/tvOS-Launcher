@@ -599,6 +599,15 @@ final class SearchPanel {
         changed();
     }
 
+    /** Từ khóa đã hoàn chỉnh (từ giọng nói): tải kết quả ngay, không chờ ngừng gõ. */
+    void searchNow(String q) {
+        setQuery(q);
+        if (q().length() >= 2) {
+            host.handler().removeCallbacks(fetch);
+            fetchTitles();
+        }
+    }
+
     void syncEditTextFromQuery() {
         suppressTextWatch = true;
         try {
