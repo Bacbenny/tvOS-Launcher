@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
 
 /**
  * Đọc câu "tìm ..." mà Google Assistant vừa nghe được, đóng Assistant và mở tìm kiếm của launcher.
- * Câu không bắt đầu bằng "tìm"/"search" được để nguyên cho Google xử lý.
+ * Nói thẳng tên phim cũng tìm; lệnh điều khiển (bật, tắt, mở, tăng...) để Google xử lý.
  */
 final class AssistantBridge {
     private static final String TAG = "TvosAsst";
@@ -26,8 +26,14 @@ final class AssistantBridge {
     private static final Pattern COMMAND = Pattern.compile(
             "^(?:(?:tìm kiếm|tìm|search for|search)\\s+)+(.+)$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    /** Câu mở đầu bằng các cụm này là lệnh/câu hỏi cho Google, không phải từ khóa tìm kiếm. */
+    private static final Pattern FOR_GOOGLE = Pattern.compile(
+            "^(?:bật|tắt|mở|đóng|tăng|giảm|dừng|tạm dừng|tiếp tục|phát|chuyển|đặt|hẹn|nhắc|gọi|tua|âm lượng"
+                    + "|thời tiết|mấy giờ|bây giờ|hôm nay|ngày mai|xin lỗi|tôi|bạn|thử nói|đang nghe"
+                    + "|turn|open|play|pause|stop|set|volume|what|how)(?![\\p{L}]).*",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     private static final long STEP_MS = 200L;
-    private static final long STABLE_MS = 900L;
+    private static final long STABLE_MS = 1100L;
     private static final long MAX_MS = 15_000L;
 
     private static final Handler HANDLER = new Handler(Looper.getMainLooper());
@@ -67,14 +73,7 @@ final class AssistantBridge {
                     Log.i(TAG, "texts=" + seen);
                     lastSeen = seen;
                 }
-                String found = null;
-                for (String t : texts) {
-                    Matcher m = COMMAND.matcher(Normalizer.normalize(t, Normalizer.Form.NFC).trim());
-                    if (m.matches()) {
-                        found = m.group(1).trim();
-                        break;
-                    }
-                }
+                String found = queryFrom(texts);
                 if (found != null && !found.equals(query)) {
                     query = found;
                     since = now;
@@ -91,6 +90,18 @@ final class AssistantBridge {
             }
         };
         HANDLER.post(poll);
+    }
+
+    /** Từ khóa cần tìm, hoặc null nếu nên để Google xử lý. */
+    private static String queryFrom(List<String> texts) {
+        for (String t : texts) {
+            Matcher m = COMMAND.matcher(Normalizer.normalize(t, Normalizer.Form.NFC).trim());
+            if (m.matches()) return m.group(1).trim();
+        }
+        // Không có chữ "tìm": chỉ nhận khi màn hình có đúng một dòng (câu đang nghe), tránh đọc nhầm thẻ kết quả.
+        if (texts.size() != 1) return null;
+        String said = Normalizer.normalize(texts.get(0), Normalizer.Form.NFC).trim();
+        return said.length() < 2 || FOR_GOOGLE.matcher(said).matches() ? null : said;
     }
 
     /** Trả về true nếu còn cửa sổ của Assistant. */
