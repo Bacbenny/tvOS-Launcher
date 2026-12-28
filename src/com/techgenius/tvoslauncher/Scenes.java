@@ -475,7 +475,7 @@ public final class Scenes {
     }
 
     public static List<String> getSceneOrder(Context c) {
-        String raw = prefs(c).getString("scene_order", "night,golden,water,fog,dawn,custom,custom_2,custom_3,custom_4,custom_5,folder_shuffle,reddit_wall");
+        String raw = prefs(c).getString("scene_order", "photo:grose-valley.jpg,night,golden,water,fog,dawn,custom,custom_2,custom_3,custom_4,custom_5,folder_shuffle,reddit_wall");
         List<String> out = new ArrayList<>();
         for (String part : raw.split(",")) {
             String p = part.trim();
@@ -510,7 +510,7 @@ public final class Scenes {
     }
 
     private static List<String> getEnabledSceneIdsRaw(Context c) {
-        String raw = prefs(c).getString("scene_enabled", "night,golden,water,fog,dawn");
+        String raw = prefs(c).getString("scene_enabled", "photo:grose-valley.jpg");
         List<String> enabled = new ArrayList<>();
         for (String part : raw.split(",")) {
             String p = part.trim();
@@ -532,7 +532,7 @@ public final class Scenes {
             }
         }
 
-        String raw = prefs(c).getString("scene_enabled", "night,golden,water,fog,dawn");
+        String raw = prefs(c).getString("scene_enabled", "photo:grose-valley.jpg");
         List<String> enabled = new ArrayList<>();
         for (String part : raw.split(",")) {
             String p = part.trim();
@@ -577,6 +577,10 @@ public final class Scenes {
         List<String> ordered = new ArrayList<>();
         for (String id : getSceneOrder(c)) {
             if (enabled.contains(id)) ordered.add(id);
+        }
+        // Ảnh cổ điển đã bật nhưng chưa có trong scene_order vẫn phải được hiển thị.
+        for (String id : enabled) {
+            if (!ordered.contains(id)) ordered.add(id);
         }
         if (ordered.isEmpty()) ordered.add("night");
         return ordered;
