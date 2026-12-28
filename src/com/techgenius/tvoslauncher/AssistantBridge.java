@@ -32,8 +32,8 @@ final class AssistantBridge {
                     + "|thời tiết|mấy giờ|bây giờ|hôm nay|ngày mai|xin lỗi|tôi|bạn|thử nói|đang nghe"
                     + "|turn|open|play|pause|stop|set|volume|what|how)(?![\\p{L}]).*",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
-    private static final long STEP_MS = 200L;
-    private static final long STABLE_MS = 1100L;
+    private static final long STEP_MS = 150L;
+    private static final long STABLE_MS = 800L;
     private static final long MAX_MS = 15_000L;
 
     private static final Handler HANDLER = new Handler(Looper.getMainLooper());
@@ -177,19 +177,31 @@ final class AssistantBridge {
     private static void closeThenSearch(final AccessibilityService service, final String query, final int tries) {
         if (tries < 3 && readTexts(service, new ArrayList<String>())) {
             service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
-            HANDLER.postDelayed(() -> closeThenSearch(service, query, tries + 1), 350L);
+            // Mở ngay khi Assistant đóng, không chờ đủ 350 ms.
+            waitClosed(service, query, tries + 1, SystemClock.elapsedRealtime() + 350L);
             return;
         }
         Log.i(TAG, "search=" + query);
-        android.widget.Toast.makeText(service, "Tìm: " + query, android.widget.Toast.LENGTH_SHORT).show();
         openSearch(service, query);
         guard(service, query, SystemClock.elapsedRealtime() + 3000L, 2);
+    }
+
+    private static void waitClosed(final AccessibilityService service, final String query,
+                                   final int tries, final long until) {
+        HANDLER.postDelayed(() -> {
+            if (SystemClock.elapsedRealtime() < until && readTexts(service, new ArrayList<String>())) {
+                waitClosed(service, query, tries, until);
+            } else {
+                closeThenSearch(service, query, tries);
+            }
+        }, 60L);
     }
 
     private static void openSearch(AccessibilityService service, String query) {
         try {
             service.startActivity(new Intent(service, SearchOverlayActivity.class)
                     .putExtra("q", query)
+                    .putExtra("now", true)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP));
         } catch (RuntimeException e) {
             Log.w(TAG, "open search", e);
