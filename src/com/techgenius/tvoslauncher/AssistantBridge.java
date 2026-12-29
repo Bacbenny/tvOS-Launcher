@@ -33,11 +33,12 @@ final class AssistantBridge {
                     + "|turn|open|play|pause|stop|set|volume|what|how)(?![\\p{L}]).*",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     private static final long STEP_MS = 150L;
-    private static final long STABLE_MS = 800L;
+    private static final long STABLE_MS = 500L;
     private static final long MAX_MS = 15_000L;
 
     private static final Handler HANDLER = new Handler(Looper.getMainLooper());
     private static Runnable poll;
+    private static boolean released;
     private static int nodes;
     private static int hidden;
     private static String lastStats = "";
@@ -59,6 +60,7 @@ final class AssistantBridge {
         // Lớp phủ của Assistant có thể chỉ phát WINDOWS_CHANGED (không có tên gói): dò trong danh sách cửa sổ.
         if ((pkg == null || !KATNISS.contentEquals(pkg)) && !readTexts(service, new ArrayList<String>())) return;
         Log.i(TAG, "assistant detected");
+        released = false;
         final long start = SystemClock.elapsedRealtime();
         poll = new Runnable() {
             String query;
@@ -104,7 +106,7 @@ final class AssistantBridge {
                     since = now;
                 }
                 // Chữ biến mất trong chốc lát chưa phải là nói xong.
-                boolean done = query != null && (now - since >= STABLE_MS || (found == null && now - since >= 500L));
+                boolean done = query != null && (now - since >= (released ? 250L : STABLE_MS) || (found == null && now - since >= 500L));
                 if (done) {
                     poll = null;
                     closeThenSearch(service, query, 0);
@@ -116,6 +118,17 @@ final class AssistantBridge {
             }
         };
         HANDLER.post(poll);
+    }
+
+    /** Chỉ theo dõi, không nuốt phím: nhả mic thì không cần đợi lâu nữa. */
+    static void onKey(android.view.KeyEvent e) {
+        if (poll == null || e == null || e.getAction() != android.view.KeyEvent.ACTION_UP) return;
+        int code = e.getKeyCode();
+        Log.i(TAG, "key up=" + code);
+        if (code == android.view.KeyEvent.KEYCODE_SEARCH || code == android.view.KeyEvent.KEYCODE_ASSIST
+                || code == android.view.KeyEvent.KEYCODE_VOICE_ASSIST) {
+            released = true;
+        }
     }
 
     /** Từ khóa cần tìm, hoặc null nếu nên để Google xử lý. */
