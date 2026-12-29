@@ -599,6 +599,15 @@ final class SearchPanel {
         changed();
     }
 
+    /** Từ khóa đã hoàn chỉnh (từ giọng nói): tải kết quả ngay, không chờ ngừng gõ. */
+    void searchNow(String q) {
+        setQuery(q);
+        if (q().length() >= 2) {
+            host.handler().removeCallbacks(fetch);
+            fetchTitles();
+        }
+    }
+
     void syncEditTextFromQuery() {
         suppressTextWatch = true;
         try {
@@ -817,8 +826,8 @@ final class SearchPanel {
         }
         else {
             // Tap to talk: end soon after the speech stops (some recognizers ignore these).
-            speech.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
-                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L);
+            speech.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L)
+                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L);
         }
         return speech;
     }
@@ -869,8 +878,8 @@ final class SearchPanel {
      * answer feel instant we do not wait for it: after FINISH_MS we use what was already recognized
      * (the partial text shown in the box). With nothing heard at all we wait longer, then give up.
      */
-    static final long FINISH_MS = 800L;        // words were still changing when released
-    static final long FINISH_STABLE_MS = 300L; // the text had settled before release
+    static final long FINISH_MS = 600L;        // words were still changing when released
+    static final long FINISH_STABLE_MS = 150L; // the text had settled before release
     boolean guardRetried;
     long lastPartialAt;
     String lastPartialText = "";
