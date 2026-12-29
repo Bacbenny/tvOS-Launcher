@@ -1013,6 +1013,13 @@ final class SearchPanel {
         @Override public void onPartialResults(Bundle b) {
             if (stale()) return;
             String t = first(b);
+            // Một số bộ nhận giọng nói (Google) để phần chữ đang nghe dở ở khóa riêng: ghép vào để hiện ngay.
+            ArrayList<String> unstable = b == null ? null
+                    : b.getStringArrayList("android.speech.extra.UNSTABLE_TEXT");
+            if (unstable != null && !unstable.isEmpty() && unstable.get(0) != null) {
+                t = (t + " " + unstable.get(0)).replaceAll("\\s+", " ").trim();
+            }
+            android.util.Log.d("TvosMic", "partial=" + t);
             if (!t.isEmpty() && !closed) {
                 if (!t.equalsIgnoreCase(lastPartialText)) {
                     lastPartialText = t;
