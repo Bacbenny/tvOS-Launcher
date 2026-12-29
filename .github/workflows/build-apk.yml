@@ -57,7 +57,7 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
             echo "VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
           else
-            echo "VERSION_NAME=2.6.0-dev.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+            echo "VERSION_NAME=2.6.0" >> "$GITHUB_ENV"
           fi
           echo "VERSION_CODE=$((2600 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
 
