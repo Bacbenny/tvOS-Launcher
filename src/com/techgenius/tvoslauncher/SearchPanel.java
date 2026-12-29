@@ -878,8 +878,8 @@ final class SearchPanel {
      * answer feel instant we do not wait for it: after FINISH_MS we use what was already recognized
      * (the partial text shown in the box). With nothing heard at all we wait longer, then give up.
      */
-    static final long FINISH_MS = 600L;        // words were still changing when released
-    static final long FINISH_STABLE_MS = 150L; // the text had settled before release
+    static final long FINISH_MS = 800L;        // words were still changing when released
+    static final long FINISH_STABLE_MS = 300L; // the text had settled before release
     boolean guardRetried;
     long lastPartialAt;
     String lastPartialText = "";
@@ -927,7 +927,11 @@ final class SearchPanel {
             host.handler().postDelayed(forceStop, 1500);
             return;
         }
-        doStop();
+        // Đừng cắt ghi âm ngay khi nhả: nghe thêm một nhịp, lâu hơn nếu chưa nhận được chữ nào.
+        android.util.Log.d("TvosMic", "release heard=" + heard);
+        pendingStop = true;
+        host.handler().removeCallbacks(forceStop);
+        host.handler().postDelayed(forceStop, heard ? 500L : 1200L);
     }
 
     void doStop() {
