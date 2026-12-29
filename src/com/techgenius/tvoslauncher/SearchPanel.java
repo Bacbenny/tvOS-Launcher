@@ -599,15 +599,6 @@ final class SearchPanel {
         changed();
     }
 
-    /** Từ khóa đã hoàn chỉnh (từ giọng nói): tải kết quả ngay, không chờ ngừng gõ. */
-    void searchNow(String q) {
-        setQuery(q);
-        if (q().length() >= 2) {
-            host.handler().removeCallbacks(fetch);
-            fetchTitles();
-        }
-    }
-
     void syncEditTextFromQuery() {
         suppressTextWatch = true;
         try {
@@ -826,8 +817,8 @@ final class SearchPanel {
         }
         else {
             // Tap to talk: end soon after the speech stops (some recognizers ignore these).
-            speech.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L)
-                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L);
+            speech.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L);
         }
         return speech;
     }
@@ -927,11 +918,7 @@ final class SearchPanel {
             host.handler().postDelayed(forceStop, 1500);
             return;
         }
-        // Đừng cắt ghi âm ngay khi nhả: nghe thêm một nhịp, lâu hơn nếu chưa nhận được chữ nào.
-        android.util.Log.d("TvosMic", "release heard=" + heard);
-        pendingStop = true;
-        host.handler().removeCallbacks(forceStop);
-        host.handler().postDelayed(forceStop, heard ? 500L : 1200L);
+        doStop();
     }
 
     void doStop() {
@@ -1017,13 +1004,6 @@ final class SearchPanel {
         @Override public void onPartialResults(Bundle b) {
             if (stale()) return;
             String t = first(b);
-            // Một số bộ nhận giọng nói (Google) để phần chữ đang nghe dở ở khóa riêng: ghép vào để hiện ngay.
-            ArrayList<String> unstable = b == null ? null
-                    : b.getStringArrayList("android.speech.extra.UNSTABLE_TEXT");
-            if (unstable != null && !unstable.isEmpty() && unstable.get(0) != null) {
-                t = (t + " " + unstable.get(0)).replaceAll("\\s+", " ").trim();
-            }
-            android.util.Log.d("TvosMic", "partial=" + t);
             if (!t.isEmpty() && !closed) {
                 if (!t.equalsIgnoreCase(lastPartialText)) {
                     lastPartialText = t;
