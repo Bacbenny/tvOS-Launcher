@@ -1,0 +1,31 @@
+name: Build Installer
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'build-tools;34.0.0 platforms;android-34'
+      - name: Build
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export RELEASE_KEYSTORE="$RUNNER_TEMP/release.jks"
+          fi
+          export VERSION_CODE=$((2600 + GITHUB_RUN_NUMBER)) VERSION_NAME=2.6.0
+          bash installer/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tv-installer
+          path: installer/build/tv-installer.apk
