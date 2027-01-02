@@ -23,17 +23,17 @@ final class Adb implements Closeable {
     private final OutputStream out;
     private int nextId = 1;
 
-    Adb(String host, File dir) throws Exception {
+    Adb(String host, File dir, int authTimeoutMs) throws Exception {
         KeyPair key = loadKey(dir);
         socket.connect(new InetSocketAddress(host, 5555), 6000);
-        socket.setSoTimeout(90_000);
+        socket.setSoTimeout(authTimeoutMs);
         in = new DataInputStream(socket.getInputStream());
         out = socket.getOutputStream();
         send(CNXN, 0x01000000, 4096, "host::\0".getBytes(StandardCharsets.UTF_8));
         boolean signed = false;
         while (true) {
             Msg m = read();
-            if (m.cmd == CNXN) return;
+            if (m.cmd == CNXN) { socket.setSoTimeout(90_000); return; }
             if (m.cmd != AUTH) continue;
             if (!signed) {
                 Signature s = Signature.getInstance("NONEwithRSA");
