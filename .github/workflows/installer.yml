@@ -1,6 +1,8 @@
 name: Build Installer
 on:
   workflow_dispatch:
+  push:
+    branches: [xiaomi-cn]
 jobs:
   build:
     runs-on: ubuntu-latest
