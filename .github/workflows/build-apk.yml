@@ -59,7 +59,7 @@ jobs:
           else
             echo "VERSION_NAME=2.6.0" >> "$GITHUB_ENV"
           fi
-          echo "VERSION_CODE=$((2600 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$(($(date +%s) / 60))" >> "$GITHUB_ENV"
 
       - name: Build APK
         env:

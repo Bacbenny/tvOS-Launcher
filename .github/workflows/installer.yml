@@ -25,7 +25,7 @@ jobs:
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
             export RELEASE_KEYSTORE="$RUNNER_TEMP/release.jks"
           fi
-          export VERSION_CODE=$((2600 + GITHUB_RUN_NUMBER)) VERSION_NAME=2.6.0
+          export VERSION_CODE=$(($(date +%s) / 60)) VERSION_NAME=2.6.0
           bash installer/build.sh
       - uses: actions/upload-artifact@v4
         with:
